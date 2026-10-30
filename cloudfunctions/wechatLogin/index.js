@@ -5,33 +5,92 @@
  * 2. 按 openid 查找 Users 表
  *    - 找到 → 返回用户信息（isBound 取决于 userID 是否为空）
  *    - 没找到 → 自动创建新用户（userID 为空，isBound: false）
- * 3. 开发环境支持 devOpenid 参数模拟登录
+ * 3. 开发环境支持 devOpenid 参数模拟登录（默认关闭，见下）
+ *
+ * 【devOpenid 的安全约束】
+ * 原实现无条件接受客户端传入的 devOpenid，且优先于真实 OPENID：
+ *
+ *     if (devOpenid) { openid = devOpenid }        // ← 无任何环境判断
+ *     else if (code) { openid = cloud.getWXContext().OPENID }
+ *
+ * 这意味着任何客户端只要调用 wechatLogin({ devOpenid: 'dev_openid_admin001' })
+ * 就能以该身份登录（管理员 devOpenid 明文写在 login/index.js 里）。
+ * 前端 `envVersion === 'develop'` 的判断只是 UI 显隐，直接调云函数即可绕过。
+ *
+ * 现在：默认**拒绝** devOpenid，只有满足以下任一条件才放行
+ *   ① 云函数环境变量 ALLOW_DEV_LOGIN=true （在测试环境的云函数配置里设置）
+ *   ② 调用者的真实 openid 在 DEV_LOGIN_OPENIDS 白名单内（逗号分隔）
+ *   ③ 调用者本身就是 Users 表里的管理员（便于管理员用测试账号调试）
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+
+/**
+ * 判断是否允许使用 devOpenid 模拟登录
+ * @param {string|null} callerOpenId
+ * @returns {Promise<boolean>}
+ */
+async function isDevLoginAllowed(callerOpenId) {
+  // ① 环境变量开关
+  if (process.env.ALLOW_DEV_LOGIN === 'true') return true
+
+  if (!callerOpenId) return false
+
+  // ② openid 白名单
+  const allowList = (process.env.DEV_LOGIN_OPENIDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+  if (allowList.includes(callerOpenId)) return true
+
+  // ③ 真实身份是管理员
+  try {
+    const res = await db.collection('Users')
+      .where({ openid: callerOpenId, identity: 'admin' })
+      .limit(1)
+      .get()
+    if (res.data.length > 0) return true
+  } catch (e) {
+    console.warn('[wechatLogin] 管理员校验失败:', e.message)
+  }
+
+  return false
+}
 
 exports.main = async (event, context) => {
     try {
         const { code, userInfo, devOpenid } = event
 
+        const wxContext = cloud.getWXContext()
+        const callerOpenId = wxContext.OPENID || null
+
         // ===== 获取 openid =====
         let openid = null
         if (devOpenid) {
-            // 开发环境：允许手动传入 openid 模拟登录
+            // 开发环境模拟登录：需通过授权检查，否则拒绝
+            const allowed = await isDevLoginAllowed(callerOpenId)
+            if (!allowed) {
+                console.warn(
+                    `[wechatLogin] 拒绝 devOpenid 登录请求：devOpenid=${devOpenid}, ` +
+                    `callerOpenId=${callerOpenId || '无'}。` +
+                    `如需在测试环境启用，请设置环境变量 ALLOW_DEV_LOGIN=true ` +
+                    `或把调用者 openid 加入 DEV_LOGIN_OPENIDS。`
+                )
+                return { code: 403, message: '该登录方式未启用', data: null }
+            }
             openid = devOpenid
         } else if (code) {
             // 生产环境：通过微信 code 获取真实 openid
-            const wxContext = cloud.getWXContext()
-            openid = wxContext.OPENID
+            openid = callerOpenId
         }
         if (!openid) {
             return { code: 400, message: '获取微信身份失败', data: null }
         }
 
         // ===== 按 openid 查找用户 =====
-        const result = await db.collection('Users').where({ openid }).get()
+        const result = await db.collection('Users').where({ openid }).limit(20).get()
 
         if (result.data.length > 0) {
             // 如果有多个记录（空记录 + 已绑定记录），优先返回已绑定的

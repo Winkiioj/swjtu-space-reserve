@@ -6,10 +6,10 @@
  */
 
 const cloud = require('wx-server-sdk')
-
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
+const { requireTestTool } = require('./guard')
 const MAX_BATCH_DELETE = 1000
 
 // ============ 测试用户数据 ============
@@ -104,7 +104,14 @@ function createUserDoc(u) {
 
 // ============ 主流程 ============
 
-exports.main = async (event, context) => {
+exports.main = async (event = {}, context) => {
+    // 访问控制：本函数会**清空 Users 表**（含全部管理员账号）并重建测试用户，
+    // 属于最危险的运维操作，必须管理员 + 运维工具开关。
+    // 例外：系统内一个管理员都没有时允许调用，作为「引导第一个管理员」的通道，
+    //      否则全新环境永远无法产生管理员。
+    const denied = await requireTestTool(db, event, { allowBootstrap: true })
+    if (denied) return denied
+
     try {
         console.log('========== Users 表初始化开始 ==========')
 

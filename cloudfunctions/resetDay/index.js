@@ -26,9 +26,11 @@
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
+const { todayCN, dateStrCN } = require('./date')
+const { requireTestTool } = require('./guard')
 const MAX_BATCH = 100
 
 // 批量更新：查找符合条件 → 逐批 update
@@ -77,12 +79,17 @@ async function countDocs(collection, whereCondition) {
   return res.total
 }
 
-exports.main = async (event) => {
+exports.main = async (event = {}, context) => {
   const {
     preview = false,
     date,
     options = {}
   } = event || {}
+
+  // 访问控制：本函数会批量取消/完成申请、清空座位占用，并可选物理删除
+  // 30 天前的申请记录（不可逆），必须管理员 + 运维工具开关。
+  const denied = await requireTestTool(db, event)
+  if (denied) return denied
 
   const {
     cancelPending = true,
@@ -93,18 +100,16 @@ exports.main = async (event) => {
 
   try {
     // ===== 确定目标日期 =====
+    // 使用北京时间日期（云函数运行时区为 UTC，getFullYear/getMonth/getDate 会取到昨天）
     let targetDate
     if (date) {
       targetDate = date
     } else {
-      const now = new Date()
-      targetDate = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
+      targetDate = todayCN()
     }
 
     // ===== 30天前的日期 =====
-    const oldThreshold = new Date()
-    oldThreshold.setDate(oldThreshold.getDate() - 30)
-    const oldThresholdStr = `${oldThreshold.getFullYear()}-${String(oldThreshold.getMonth()+1).padStart(2,'0')}-${String(oldThreshold.getDate()).padStart(2,'0')}`
+    const oldThresholdStr = dateStrCN(null, -30)
 
     const now = Date.now()
     const previewResults = {

@@ -18,8 +18,14 @@ const cloud = require('wx-server-sdk')
 cloud.init()
 const db = cloud.database()
 const _ = db.command
+const { requireTestTool } = require('./guard')
 
 exports.main = async (event, context) => {
+    // 访问控制：本函数可向 Users/Applications 等集合批量写入任意文档
+    // （包括注入 identity:'admin' 的伪造用户），必须管理员 + 运维工具开关。
+    const denied = await requireTestTool(db, event)
+    if (denied) return denied
+
     try {
         const { table, data, mode = 'insert', uniqueKey } = event
 

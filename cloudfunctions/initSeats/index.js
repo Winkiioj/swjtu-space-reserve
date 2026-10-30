@@ -1,9 +1,15 @@
 const cloud = require('wx-server-sdk')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const { requireTestTool } = require('./guard')
 
 exports.main = async (event, context) => {
   const { clean = false } = event
+
+  // 访问控制：本函数可删除全部座位并重建（会切断 Reservations 的外键关联），
+  // 因此必须是管理员，且需在环境变量中显式开启运维工具开关。
+  const denied = await requireTestTool(db, event)
+  if (denied) return denied
 
   try {
     // ====== 1. 清除旧数据（一气呵成，用完即走） ======

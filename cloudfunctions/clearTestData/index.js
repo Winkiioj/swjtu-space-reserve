@@ -23,9 +23,11 @@
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
+const { todayCN } = require('./date')
+const { requireTestTool } = require('./guard')
 const MAX_BATCH = 100
 
 // ===== 工具函数：分批删除 =====
@@ -54,8 +56,13 @@ async function countDocs(collection, whereCondition) {
   return res.total
 }
 
-exports.main = async (event) => {
+exports.main = async (event = {}, context) => {
   const { mode, preview = false, status, confirm = false } = event
+
+  // 访问控制：mode:'all' 会清空整个 Applications 集合（不可逆），
+  // 必须管理员 + 运维工具开关。
+  const denied = await requireTestTool(db, event)
+  if (denied) return denied
 
   try {
     // ===== 参数校验 =====
@@ -118,8 +125,8 @@ exports.main = async (event) => {
 
       case 'stale':
         // 过期申请 = 日期已过且状态仍处于待审核(0)或已通过(1)
-        const today = new Date()
-        const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
+        // 使用北京时间日期（云函数运行时区为 UTC）
+        const todayStr = todayCN()
         whereCondition = {
           rentDate: _.lt(todayStr),
           rentalStatus: _.in([0, 1])

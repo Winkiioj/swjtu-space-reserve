@@ -16,8 +16,9 @@
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const { requireTestTool } = require('./guard')
 
 // ===== 20 间测试教室，覆盖全维度 =====
 const TEST_CLASSROOMS = [
@@ -58,8 +59,13 @@ const TEST_CLASSROOMS = [
   { buildingBelong: '八号教学楼', classroomID: 'x8101', containNumber: 70,  roomType: '智慧教室',   facilities: ['智慧白板', '录播系统', '音响/话筒', '空调', '高速WiFi', '教学电脑'], floor: 1, description: '旗舰智慧教室，全设备覆盖' },
 ]
 
-exports.main = async (event) => {
+exports.main = async (event = {}, context) => {
   const { clean } = event || {}
+
+  // 访问控制：clean 模式下会清空 Classrooms/Applications/Notifications，
+  // 必须管理员 + 运维工具开关。
+  const denied = await requireTestTool(db, event)
+  if (denied) return denied
 
   // 可选：清空所有教室 + 关联申请 + 通知（避免旧 _id 悬空引用）
   if (clean) {

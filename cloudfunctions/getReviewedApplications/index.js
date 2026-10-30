@@ -11,18 +11,29 @@ const { requireAdmin } = require('./auth')
 const { REVIEW_EXPIRY_MS } = require('./constants')
 
 exports.main = async (event) => {
-  const { currentUserID, page = 1, pageSize = 20 } = event
+  const { currentUserID, page = 1, pageSize = 20, onlyMine = false } = event
   if (!currentUserID) return fail(400, '参数缺失')
 
   try {
     await requireAdmin(db, currentUserID)
 
+    // ===== 查询条件 =====
+    //
+    // 原来固定带 `approverID: currentUserID`，等于**只能看到自己审批过的记录**。
+    // 一旦换了管理员账号登录（例如从 admin001 换成真实 openid 那条记录），
+    // 之前审批的记录就全部消失，表现为「审核过了但在已审核里查不到」。
+    //
+    // 管理端是共享控制台，默认应展示所有已审核记录；
+    // 需要「只看我审批的」时由调用方显式传 onlyMine: true。
+    const reviewedStatus = _.in([1, 2])
+    const where = onlyMine
+      ? { approverID: currentUserID, rentalStatus: reviewedStatus }
+      : { rentalStatus: reviewedStatus }
+
     const [countResult, listResult] = await Promise.all([
+      db.collection('Applications').where(where).count(),
       db.collection('Applications')
-        .where({ approverID: currentUserID, rentalStatus: _.in([1, 2]) })
-        .count(),
-      db.collection('Applications')
-        .where({ approverID: currentUserID, rentalStatus: _.in([1, 2]) })
+        .where(where)
         .orderBy('updatedAt', 'desc')
         .skip((page - 1) * pageSize)
         .limit(pageSize)

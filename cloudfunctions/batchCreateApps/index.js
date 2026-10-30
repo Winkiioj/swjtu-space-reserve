@@ -42,8 +42,9 @@
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const { requireTestTool } = require('./guard')
 
 // 教室缓存
 const classroomCache = {}
@@ -75,9 +76,13 @@ function fmtDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
 }
 
-exports.main = async (event) => {
+exports.main = async (event = {}, context) => {
   const { templates, quick } = event || {}
   let appsToCreate = []
+
+  // 访问控制：本函数会批量写入测试申请数据，必须管理员 + 运维工具开关。
+  const denied = await requireTestTool(db, event)
+  if (denied) return denied
 
   try {
     // ===== 方式一：模板批量 =====

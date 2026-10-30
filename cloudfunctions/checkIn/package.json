@@ -1,0 +1,15 @@
+{
+    "name": "checkIn",
+    "version": "1.0.0",
+    "description": "教室使用签到云函数",
+    "main": "index.js",
+    "scripts": {
+        "test": "node index.js"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "dependencies": {
+        "wx-server-sdk": "latest"
+    }
+}

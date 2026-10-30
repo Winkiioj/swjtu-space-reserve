@@ -6,16 +6,17 @@
 
 const cloud = require('wx-server-sdk')
 
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
-const _ = db.command
 
 /**
- * 获取教室信息（缓存）
+ * 获取教室信息
+ *
+ * 注意：缓存必须限定在**单次调用**内（见 main 中的实例创建）。
+ * 原实现把 cache 定义在模块顶层，云函数热实例复用时跨请求共享，
+ * 教室被删除或矩阵变化后仍会返回过期数据，且缓存的是含 5×13 矩阵的完整文档。
  */
-const classroomCache = {}
-
-async function getClassroomInfo(classroomID) {
+async function getClassroomInfo(classroomCache, classroomID) {
     if (classroomCache[classroomID]) {
         return classroomCache[classroomID]
     }
@@ -36,14 +37,20 @@ async function getClassroomInfo(classroomID) {
 }
 
 exports.main = async (event, context) => {
-    try {
-        const { userID, status = -1, limit = 50, skip = 0 } = event
+    // 每次调用独立的教室缓存，避免跨请求复用过期数据
+    const classroomCache = {}
 
-        // ===== 参数校验 =====
+    try {
+        const { status = -1, limit = 50, skip = 0 } = event
+
+        // ===== 身份取自服务端上下文 =====
+        // 原实现直接使用客户端传入的 userID，可枚举任意用户的全部申请
+        // （含事由、教室、时间），属于越权读取。
+        const userID = cloud.getWXContext().OPENID
         if (!userID) {
             return {
-                code: 400,
-                message: '用户ID不能为空',
+                code: 401,
+                message: '未获取到微信身份，请重新登录',
                 data: null
             }
         }
@@ -55,6 +62,10 @@ exports.main = async (event, context) => {
                 data: null
             }
         }
+
+        // 入参范围校验：避免 pageSize 过大拖慢/击穿云函数
+        const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100)
+        const safeSkip = Math.max(parseInt(skip, 10) || 0, 0)
 
         // ===== 构建查询条件（合并为单次 where，避免链式覆盖）=====
         const conditions = { proposerID: userID }
@@ -68,8 +79,8 @@ exports.main = async (event, context) => {
         const result = await db.collection('Applications')
             .where(conditions)
             .orderBy('appliedAt', 'desc')
-            .skip(skip)
-            .limit(limit)
+            .skip(safeSkip)
+            .limit(safeLimit)
             .get()
 
         // ===== 丰富应用数据 =====
@@ -77,7 +88,7 @@ exports.main = async (event, context) => {
 
         for (let app of result.data) {
             // 获取教室信息
-            const classroom = await getClassroomInfo(app.classroomApplied)
+            const classroom = await getClassroomInfo(classroomCache, app.classroomApplied)
 
             enrichedApplications.push({
                 ...app,  // 保留原始字段（classroomName, classroomBuilding 等）
@@ -123,14 +134,25 @@ exports.main = async (event, context) => {
             app.statusText = statusMap[app.rentalStatus] || '未知状态'
         })
 
+        // 总数用 count() 单独查：原来返回的是「当前页条数」，
+        // 前端若据它做分页会算错总页数
+        let totalCount = enrichedApplications.length
+        try {
+            const countRes = await db.collection('Applications').where(conditions).count()
+            totalCount = countRes.total
+        } catch (e) {
+            console.warn('统计总数失败，回退为当前页条数:', e.message)
+        }
+
         return {
             code: 0,
             message: '查询成功',
             data: enrichedApplications,
             pagination: {
-                total: enrichedApplications.length,
-                skip: skip,
-                limit: limit
+                total: totalCount,
+                skip: safeSkip,
+                limit: safeLimit,
+                hasMore: safeSkip + enrichedApplications.length < totalCount
             }
         }
     } catch (error) {

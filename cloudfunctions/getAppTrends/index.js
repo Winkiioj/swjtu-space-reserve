@@ -28,19 +28,30 @@ const cloud = require('wx-server-sdk')
 cloud.init()
 const db = cloud.database()
 const _ = db.command
+const { CN_OFFSET_MS, dateStrCN } = require('./date')
+const { requireAdmin } = require('./auth')
 
 const MAX_QUERY_LIMIT = 500   // 微信云开发单次查询上限 1000，留余量
 
-exports.main = async (event) => {
+exports.main = async (event = {}) => {
+  // 访问控制：全站申请趋势属于管理端数据，仅管理员可读
   try {
-    const now = new Date()
+    await requireAdmin(db, event.currentUserID)
+  } catch (err) {
+    if (err && err.code && err.message) return err
+    return { code: 403, message: '无权限' }
+  }
+
+  try {
     const days = 30
 
-    // 计算30天窗口的起止时间戳（毫秒）
-    const startD = new Date(now)
-    startD.setDate(startD.getDate() - days + 1)                     // 30天前的日期
-    const startTs = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate()).getTime()
-    const endTs   = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() + 24 * 60 * 60 * 1000
+    // 计算 30 天窗口的起止时间戳（毫秒）。
+    // 必须按**北京时间**切分自然日：云函数运行时区为 UTC，若直接用
+    // new Date(y,m,d) 会以 UTC 零点为界，导致凌晨 0-8 点提交的申请被归到前一天。
+    const todayStr = dateStrCN()                       // 北京今天 YYYY-MM-DD
+    const startStr = dateStrCN(null, -(days - 1))      // 30 天前
+    const startTs = Date.parse(startStr + 'T00:00:00.000Z') - CN_OFFSET_MS
+    const endTs = Date.parse(todayStr + 'T00:00:00.000Z') - CN_OFFSET_MS + 24 * 60 * 60 * 1000
 
     // ---- 1 次查询拉回 30 天内全部申请 ----
     const res = await db.collection('Applications')
@@ -51,15 +62,12 @@ exports.main = async (event) => {
     // ---- 初始化 30 天分组表 ----
     const dateMap = {}
     for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now)
-      d.setDate(d.getDate() - i)
-      const key = fmtDate(d)
-      dateMap[key] = { pending: 0, approved: 0, rejected: 0 }
+      dateMap[dateStrCN(null, -i)] = { pending: 0, approved: 0, rejected: 0 }
     }
 
     // ---- 内存分组统计 ----
     for (const app of res.data) {
-      const key = fmtDate(new Date(app.appliedAt))
+      const key = dateStrCN(app.appliedAt)
       const bucket = dateMap[key]
       if (!bucket) continue            // 时间窗口外的记录，跳过
 
@@ -75,9 +83,7 @@ exports.main = async (event) => {
     const rejected = []
 
     for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now)
-      d.setDate(d.getDate() - i)
-      const key = fmtDate(d)
+      const key = dateStrCN(null, -i)
       const entry = dateMap[key]
       dates.push(key)
       pending.push(entry.pending)
@@ -88,15 +94,10 @@ exports.main = async (event) => {
     return {
       code: 0,
       message: 'success',
-      data: { dates, series: { pending, approved, rejected } }
+      data: { dates, series: { pending, approved, rejected }, truncated: res.data.length >= MAX_QUERY_LIMIT }
     }
   } catch (err) {
     console.error('getAppTrends 错误:', err)
     return { code: 500, message: '获取趋势数据失败', error: err.message }
   }
-}
-
-/** 将 Date 格式化为 "YYYY-MM-DD" */
-function fmtDate(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }

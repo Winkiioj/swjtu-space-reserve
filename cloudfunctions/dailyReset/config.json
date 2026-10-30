@@ -1,6 +1,13 @@
 {
   "permissions": {
-    "openapi": [
-    ]
-  }
+    "openapi": []
+  },
+  "triggers": [
+    {
+      "name": "dailyResetTimer",
+      "type": "timer",
+      "config": "0 0 1 * * * *"
+    }
+  ],
+  "timeout": 120
 }

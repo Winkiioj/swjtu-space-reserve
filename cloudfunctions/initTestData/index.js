@@ -10,9 +10,10 @@
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
+const { requireTestTool } = require('./guard')
 
 // ===== 测试用户数据 =====
 // 每个用户必须包含 openid，确保与真实登录流程一致
@@ -152,7 +153,12 @@ const TEST_APPLICATIONS = [
   }
 ]
 
-exports.main = async () => {
+exports.main = async (event = {}, context = {}) => {
+  // 访问控制：本函数会写入测试用户（含 admin 身份）与测试申请，必须管理员 +
+  // 运维工具开关。系统内尚无管理员时允许作为引导通道调用。
+  const denied = await requireTestTool(db, event, { allowBootstrap: true })
+  if (denied) return denied
+
   const results = { users: { created: 0, existed: 0, fixed: 0 }, applications: { created: 0, skipped: 0 } }
 
   // ===== 1. 创建/修正测试用户 =====

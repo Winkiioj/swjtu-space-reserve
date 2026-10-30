@@ -10,7 +10,9 @@ const RENTAL_STATUS = {
   APPROVED: 1,    // 已通过
   REJECTED: 2,    // 已拒绝
   CANCELLED: 3,   // 已取消
-  COMPLETED: 4    // 已完成
+  COMPLETED: 4,   // 已完成（已批准 + 日期已过 + 已签到/确认使用）
+  NO_SHOW: 5,     // 爽约（已批准 + 日期已过 + 未签到）
+  WAITLIST: 6     // 候补（原时段被占用，等待顺位）
 }
 
 // 状态文本映射
@@ -19,7 +21,19 @@ const STATUS_TEXT = {
   1: '已通过',
   2: '已拒绝',
   3: '已取消',
-  4: '已完成'
+  4: '已完成',
+  5: '爽约',
+  6: '候补中'
+}
+
+// 爽约与信用治理阈值
+const NO_SHOW_RULES = {
+  // 累计爽约达到该次数后自动加入黑名单
+  BLACKLIST_THRESHOLD: 3,
+  // 签到窗口：讲次开始前 N 分钟即可签到
+  CHECKIN_OPEN_MINUTES_BEFORE: 30,
+  // 签到截止：讲次结束后 N 分钟内仍可补签
+  CHECKIN_CLOSE_MINUTES_AFTER: 20
 }
 
 // 撤回时限常量（2小时，单位毫秒）
@@ -95,6 +109,7 @@ function deepCopyMatrix(matrix) {
 module.exports = {
   RENTAL_STATUS,
   STATUS_TEXT,
+  NO_SHOW_RULES,
   REVIEW_EXPIRY_MS,
   MATRIX_DAYS,
   MATRIX_LECTURES,

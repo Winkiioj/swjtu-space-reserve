@@ -1,6 +1,8 @@
 const cloud = require('wx-server-sdk')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const { todayCN, minutesOfDayCN, seatMatrixFieldOfCN, isValidSeatMatrix } = require('./date')
+const { requireTimerOrAdmin } = require('./guard')
 
 // 讲次过期阈值 = 结束时间 + 20分钟，转换为当天分钟数
 // 用于比较：当前分钟数 >= 阈值 → 该讲次已过期
@@ -40,28 +42,26 @@ async function getAllDocs(db, collection, query = {}, batch = 100) {
 }
 
 /**
- * 根据当前日期确定应更新的矩阵字段
+ * 根据业务日期确定应更新的矩阵字段
+ * 注意：矩阵字段一律由服务端从 date 推导，**不信任预约文档里的 dayType**
+ *      （dayType 由客户端传入，可被构造以清除他人的占用）
  * @param {string} reservationDate - 预约日期 YYYY-MM-DD
- * @param {string} todayStr - 今天 YYYY-MM-DD
- * @param {string} tomorrowStr - 明天 YYYY-MM-DD
+ * @param {string} todayStr - 今天 YYYY-MM-DD（北京时间）
  * @returns {string|null} 矩阵字段名，null 表示矩阵已轮转无需恢复
  */
-function getMatrixField(reservationDate, todayStr, tomorrowStr) {
-  if (reservationDate === todayStr) return 'thisDayStatusMatrix'
-  if (reservationDate === tomorrowStr) return 'nextDayStatusMatrix'
-  // 日期早于今天：矩阵已被午夜轮转清除，无需恢复
-  return null
+function getMatrixField(reservationDate, todayStr) {
+  return seatMatrixFieldOfCN(reservationDate)
 }
 
 exports.main = async (event, context) => {
-  const now = new Date()
-  const nowMinutes = now.getHours() * 60 + now.getMinutes()
+  // 访问控制：仅允许定时触发或管理员手动触发
+  const denied = await requireTimerOrAdmin(db, event, context)
+  if (denied) return denied
 
-  // 格式化日期字符串（UTC+8 北京时间）
-  const todayStr = now.toISOString().slice(0, 10)
-  const tomorrow = new Date(now)
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  const tomorrowStr = tomorrow.toISOString().slice(0, 10)
+  const nowMinutes = minutesOfDayCN()
+
+  // 北京时间日期。云函数运行时区为 UTC，此处不能使用 toISOString()
+  const todayStr = todayCN()
 
   // 查询所有活跃且日期不晚于今天的预约（未来日期不处理）
   const activeReservations = await getAllDocs(db, 'Reservations', {
@@ -91,12 +91,15 @@ exports.main = async (event, context) => {
       continue
     }
 
-    const matrixField = getMatrixField(reservation.date, todayStr, tomorrowStr)
+    const matrixField = getMatrixField(reservation.date, todayStr)
 
     if (matrixField) {
       // 需要同时更新矩阵 → 使用事务保证原子性
+      // 注意：transaction 必须在 try 之外声明，否则 catch 中引用会抛
+      // ReferenceError 并被内层 catch 吞掉，导致事务永不回滚。
+      let transaction = null
       try {
-        const transaction = await db.startTransaction()
+        transaction = await db.startTransaction()
 
         // 更新预约状态
         await transaction.collection('Reservations').doc(reservation._id).update({
@@ -108,7 +111,7 @@ exports.main = async (event, context) => {
 
         // 恢复座位矩阵
         const seatRes = await transaction.collection('Seats').doc(reservation.seatId).get()
-        if (seatRes.data && Array.isArray(seatRes.data[matrixField])) {
+        if (seatRes.data && isValidSeatMatrix(seatRes.data[matrixField])) {
           const matrix = seatRes.data[matrixField]
           const newMatrix = [...matrix]
           for (let lec of reservation.lectures) {
@@ -125,10 +128,13 @@ exports.main = async (event, context) => {
         }
 
         await transaction.commit()
+        transaction = null
         expiredCount++
       } catch (err) {
         // 单条失败不影响其他预约的处理
-        try { await transaction.rollback() } catch (_) { /* 忽略回滚错误 */ }
+        if (transaction) {
+          try { await transaction.rollback() } catch (_) { /* 忽略回滚错误 */ }
+        }
         errors.push({ reservationId: reservation._id, error: err.message || String(err) })
       }
     } else {

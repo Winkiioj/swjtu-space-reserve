@@ -4,6 +4,7 @@ const db = cloud.database()
 const _ = db.command
 const { success, fail } = require('./response')
 const { requireAdmin } = require('./auth')
+const { todayCN } = require('./date')
 
 exports.main = async (event) => {
   const { currentUserID } = event
@@ -12,7 +13,8 @@ exports.main = async (event) => {
   try {
     await requireAdmin(db, currentUserID)
 
-    const todayStr = new Date().toISOString().slice(0, 10)
+    // 北京时间日期（云函数运行时区为 UTC，用 toISOString 会取到昨天）
+    const todayStr = todayCN()
 
     const [pendingCount, totalClassrooms, todayReservations] = await Promise.all([
       db.collection('Applications').where({ rentalStatus: 0 }).count(),
