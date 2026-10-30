@@ -37,18 +37,25 @@ Page({
     if (reset) this.setData({ page: 1, hasMore: true })
 
     try {
-      const res = await api.notification.getList(uid, this.data.pageSize)
-      const list = res || []
+      // 必须带上 page：云端按 skip/limit 分页，否则每次触底都会拿回同一页。
+      // 不再传 uid：收件人由云函数从微信上下文获取（传 uid 可被伪造读他人通知）。
+      const res = await api.notification.getList(this.data.page, this.data.pageSize)
+      const list = (res && res.list) || []
       const enriched = list.map(n => ({
         ...n,
         _icon: iconMap[n.type] || '💬',
         _time: formatTime(n.createdAt)
       }))
-      const merged = reset ? enriched : this.data.notifications.concat(enriched)
+      // 追加时按 _id 去重：排序并列或分页边界重叠时也不会把同一条通知显示两次
+      const existing = reset ? [] : this.data.notifications
+      const seen = new Set(existing.map(n => n._id))
+      const merged = existing.concat(enriched.filter(n => !seen.has(n._id)))
       this.setData({
         notifications: merged,
         page: reset ? 2 : this.data.page + 1,
-        hasMore: list.length >= this.data.pageSize,
+        // hasMore 一律以服务端返回为准（旧版云函数没有该字段时由 api.js 归一化兜底），
+        // 不再用 list.length < pageSize 这种猜测
+        hasMore: !!res.hasMore,
         loading: false,
         showEmpty: merged.length === 0
       })
@@ -78,10 +85,9 @@ Page({
 
   /** 全部标记已读 */
   async markAllRead() {
-    const uid = auth.getUserId()
-    if (!uid) return
     try {
-      await api.notification.markAllRead(uid)
+      // 收件人由云函数从微信上下文获取
+      await api.notification.markAllRead()
       const arr = this.data.notifications.map(n => ({ ...n, isRead: true }))
       this.setData({ notifications: arr })
       wx.removeTabBarBadge({ index: 3 })

@@ -64,10 +64,9 @@ Page({
 
   /** 获取未读通知数并更新 tabBar 红点 */
   async fetchUnreadCount() {
-    const uid = auth.getUserId()
-    if (!uid) return
     try {
-      const r = await api.notification.getUnreadCount(uid)
+      // 收件人由云函数从微信上下文获取，无需（也不应）由前端传 uid
+      const r = await api.notification.getUnreadCount()
       const count = (r && r.count) || 0
       this.setData({ unreadNotifCount: count })
       this._syncTabBarBadge(count)

@@ -133,6 +133,16 @@
           </view>
         </view>
 
+        <!-- 只看收藏 -->
+        <view class="filter-row">
+          <text class="filter-row-label">收藏</text>
+          <view class="filter-row-scroll" style="flex-wrap: wrap; display: flex; gap: 10rpx;">
+            <view class="fchip {{onlyFavorite ? 'on' : ''}}" bindtap="onToggleFavorite">
+              {{onlyFavorite ? '✓ 只看收藏' : '只看收藏'}}
+            </view>
+          </view>
+        </view>
+
         <!-- 重置 -->
         <view class="filter-reset-row" wx:if="{{selectedRoomType || selectedFloor > 0 || selectedFacilities.length > 0}}">
           <text class="filter-reset" bindtap="resetFilter">↺ 重置全部筛选</text>
@@ -176,8 +186,9 @@
             </view>
           </view>
         </view>
-        <!-- 教室标签：类型 + 楼层 + 设施 -->
-        <view class="room-tags" wx:if="{{item.roomType || item.floor}}">
+        <!-- 教室标签：排序依据（F5）+ 类型 + 楼层 + 设施 -->
+        <view class="room-tags" wx:if="{{item._sortReason || item.roomType || item.floor}}">
+          <text class="tag" wx:if="{{item._sortReason}}">{{item._sortReason}}</text>
           <text class="tag tag-type" wx:if="{{item.roomType}}">{{item.roomType}}</text>
           <text class="tag" wx:if="{{item.floor}}">{{item.floor}}F</text>
           <text class="tag tag-facility" wx:for="{{item.facilities}}" wx:for-item="f" wx:key="*this" wx:if="{{item.facilities && item.facilities.length}}">{{f}}</text>

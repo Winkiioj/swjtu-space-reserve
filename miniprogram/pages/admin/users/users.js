@@ -41,8 +41,17 @@ Page({
       })
       this.filterUsers()
     } catch (err) {
-      console.error(err)
-      this.setData({ loading: false })
+      console.error('[users] 加载用户失败:', err)
+      // 失败时把原因显示出来：否则页面只会显示"0 个用户"，
+      // 无法区分是云函数未部署、无管理员权限，还是库里真的没有记录。
+      const msg = (err && err.message) || '加载失败'
+      this.setData({
+        loading: false,
+        showList: [],
+        showEmpty: true,
+        emptyText: '加载失败：' + msg
+      })
+      wx.showToast({ title: msg, icon: 'none', duration: 3000 })
     }
   },
 

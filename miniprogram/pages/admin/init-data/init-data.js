@@ -291,10 +291,27 @@ Page({
       wx.hideLoading()
       this.setData({ importingCourses: false, showCourseModal: false, courseJson: '' })
 
-      const detail = `更新 ${result.updated} 间，跳过 ${result.skipped} 间（共 ${result.total} 间）`
+      // 新契约：课程写入 Courses 集合（真源），并据此重算受影响教室的周矩阵
+      const parts = [
+        `新增 ${result.added || 0} 条`,
+        `更新 ${result.updated || 0} 条`,
+        `跳过 ${result.skipped || 0} 条`,
+        `重算 ${result.classroomsRebuilt || 0} 间教室矩阵`
+      ]
+      if (result.invalidCount > 0) parts.push(`无效 ${result.invalidCount} 条`)
+      if (result.missingClassrooms && result.missingClassrooms.length > 0) {
+        parts.push(`教室缺失 ${result.missingClassrooms.length} 个`)
+      }
+      const detail = parts.join('，')
+
       const newLog = `[${new Date().toLocaleTimeString()}] 导入课表：${detail}`
       this.setData({ logs: [newLog, ...this.data.logs] })
-      wx.showToast({ title: `课表导入完成：${detail}` })
+      wx.showToast({ title: `课表导入完成：${detail}`, icon: 'none', duration: 3000 })
+
+      // 无效数据样例提示（便于定位格式问题）
+      if (result.invalidSamples && result.invalidSamples.length > 0) {
+        console.warn('[导入课表] 无效数据样例:', result.invalidSamples)
+      }
     } catch (err) {
       wx.hideLoading()
       this.setData({ importingCourses: false })
@@ -320,12 +337,15 @@ Page({
   },
 
   async _executeReset() {
+    // 统一走 AdminAPI.callTestTool：它会注入 currentUserID（兼容模式鉴权回退
+    // 所需），并统一处理返回码。服务端另有 guard.requireTestTool 双重防护：
+    // 必须是管理员，且云函数环境变量 ALLOW_TEST_TOOLS=true 才放行。
     const steps = [
-      { name: '清空旧数据', fn: () => wx.cloud.callFunction({ name: 'initTestClassrooms', data: { clean: true } }) },
-      { name: '导入测试教室 20间', fn: () => wx.cloud.callFunction({ name: 'initTestClassrooms' }) },
-      { name: '导入测试用户+申请', fn: () => wx.cloud.callFunction({ name: 'initTestData' }) },
-      { name: '导入测试座位 180个', fn: () => wx.cloud.callFunction({ name: 'initSeats', data: { clean: true } }) },
-      { name: '统计校验', fn: () => wx.cloud.callFunction({ name: 'dataStats' }) }
+      { name: '清空旧数据', fn: () => AdminAPI.callTestTool('initTestClassrooms', { clean: true }) },
+      { name: '导入测试教室 20间', fn: () => AdminAPI.callTestTool('initTestClassrooms') },
+      { name: '导入测试用户+申请', fn: () => AdminAPI.callTestTool('initTestData') },
+      { name: '导入测试座位 180个', fn: () => AdminAPI.callTestTool('initSeats', { clean: true }) },
+      { name: '统计校验', fn: () => AdminAPI.callTestTool('dataStats') }
     ]
 
     this.setData({
@@ -338,8 +358,7 @@ Page({
     for (let i = 0; i < steps.length; i++) {
       this._updateResetStep(i, 'running')
       try {
-        const res = await steps[i].fn()
-        const result = res.result || {}
+        const result = await steps[i].fn()
         this._updateResetStep(i, 'done', result)
       } catch (e) {
         this._updateResetStep(i, 'fail', e.message || '调用失败')

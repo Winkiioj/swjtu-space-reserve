@@ -7,6 +7,7 @@
 const app = getApp()
 const auth = require('../../utils/auth')
 const api = require('../../utils/api')
+const subscribe = require('../../utils/subscribe')
 
 Page({
   data: {
@@ -35,6 +36,7 @@ Page({
     facilityPicked: {},          // 设施选中状态 map
     showFilter: false,           // 展开/收起高级筛选
     filterCount: 0,              // 高级筛选项计数
+    onlyFavorite: false,         // 只看收藏
     classrooms: [],
     selectedClassroom: '',
     selectedClassroomInfo: {},
@@ -71,7 +73,10 @@ Page({
     const todayStr = `${y}-${m}-${d}`
 
     const jsDay = today.getDay()
-    const daysUntilNextFriday = jsDay <= 5 ? (5 - jsDay + 7) : (5 - jsDay + 7)
+    // 可预约到「下周的周五」：先算到下周一的天数，再加 4 天
+    // jsDay: 0=周日, 1-5=周一~周五, 6=周六
+    const daysToNextMonday = ((8 - jsDay) % 7) || 7
+    const daysUntilNextFriday = daysToNextMonday + 4
     const maxDate = new Date(today)
     maxDate.setDate(today.getDate() + daysUntilNextFriday)
     const endStr = `${maxDate.getFullYear()}-${String(maxDate.getMonth() + 1).padStart(2, '0')}-${String(maxDate.getDate()).padStart(2, '0')}`
@@ -113,17 +118,86 @@ Page({
   // ====== 第一步：时间选择 ======
 
   onWeekSelect(e) {
-    this.setData({ selectedWeek: e.currentTarget.dataset.week })
+    const week = e.currentTarget.dataset.week
+    // 若当前日期不属于所选周，则把日期吸附到该周第一个可预约的工作日，
+    // 避免出现「标签显示下周、日期还是本周」这种自相矛盾的状态。
+    if (this.weekOfDateStr(this.data.selectedDate) !== week) {
+      const target = this.firstBookableDateOfWeek(week)
+      if (target) {
+        this.setData({ selectedWeek: week, selectedDate: target })
+        this.updateDayOfWeekText(target)
+        this.updateCanProceed()
+        return
+      }
+    }
+    this.setData({ selectedWeek: week })
   },
 
   onDateChange(e) {
     const dateStr = e.detail.value
-    this.setData({ selectedDate: dateStr })
+    // 周次跟随日期：用户直接选日期时，自动把「本周/下周」切到正确的那一周
+    this.setData({
+      selectedDate: dateStr,
+      selectedWeek: this.weekOfDateStr(dateStr)
+    })
     this.updateDayOfWeekText(dateStr)
   },
 
+  /** 本地今天 YYYY-MM-DD */
+  _localTodayStr() {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  },
+
+  /** 本周一（本地时区） */
+  _thisMonday() {
+    const d = new Date()
+    const dow = d.getDay()                       // 0=周日
+    const off = dow === 0 ? -6 : 1 - dow
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + off)
+  },
+
+  _fmtDate(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  },
+
+  /**
+   * 判断某个日期属于本周还是下周（自然周，周一为起点）
+   * 与服务端 date.js 的 weekTypeOfCN 保持同一语义
+   */
+  weekOfDateStr(dateStr) {
+    const s = String(dateStr || '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'this'
+    const d = new Date(`${s}T00:00:00`)
+    const dow = d.getDay()
+    const off = dow === 0 ? -6 : 1 - dow
+    const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() + off)
+    const diff = Math.round((monday - this._thisMonday()) / 86400000)
+    return diff >= 7 ? 'next' : 'this'
+  },
+
+  /**
+   * 取某一周里第一个「不早于今天」的工作日
+   * 找不到（例如本周只剩周末）时返回 null，由调用方保持原日期不变
+   */
+  firstBookableDateOfWeek(week) {
+    const monday = this._thisMonday()
+    const base = new Date(
+      monday.getFullYear(), monday.getMonth(),
+      monday.getDate() + (week === 'next' ? 7 : 0)
+    )
+    const today = this._localTodayStr()
+    for (let i = 0; i < 5; i++) {                 // 只在周一~周五里找
+      const c = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i)
+      const s = this._fmtDate(c)
+      if (s >= today) return s
+    }
+    return null
+  },
+
   updateDayOfWeekText(dateStr) {
-    const jsDay = new Date(dateStr).getDay()
+    // 用 +T00:00:00 按本地时区解析，避免 new Date('YYYY-MM-DD') 被当成 UTC 零点
+    const jsDay = new Date(`${dateStr}T00:00:00`).getDay()
     const map = { 0: '周日', 1: '周一', 2: '周二', 3: '周三', 4: '周四', 5: '周五', 6: '周六' }
     this.setData({ dayOfWeekText: map[jsDay] || '' })
   },
@@ -227,6 +301,16 @@ Page({
       selectedFacilities: [],
       facilityPicked: {},
       filterCount: 0,
+      onlyFavorite: false,
+      selectedClassroom: '',
+      selectedClassroomInfo: {}
+    })
+    this.loadClassrooms()
+  },
+
+  onToggleFavorite() {
+    this.setData({
+      onlyFavorite: !this.data.onlyFavorite,
       selectedClassroom: '',
       selectedClassroomInfo: {}
     })
@@ -260,7 +344,7 @@ Page({
 
   async loadClassrooms() {
     const { selectedDate, selectedWeek, selectedLectures, capacity,
-            selectedBuilding, selectedRoomType, selectedFloor, selectedFacilities } = this.data
+            selectedBuilding, selectedRoomType, selectedFloor, selectedFacilities, onlyFavorite } = this.data
     if (!selectedDate || selectedLectures.length === 0) return
 
     const dayOfWeek = this.getSystemDayOfWeek(selectedDate)
@@ -278,13 +362,29 @@ Page({
         rentDayOfWeek: dayOfWeek,
         rentLectures: selectedLectures,
         minCapacity: capacity,
-        building: selectedBuilding
+        building: selectedBuilding,
+        // F5 智能排序：把第一步填的预计人数一并下发，云端据此按
+        // |containNumber - expectedAttendeeCount| 升序（容量最贴合优先）。
+        // 云函数对该参数容错，缺失时退化为容量升序。
+        expectedAttendeeCount: capacity
       }
 
       // 新增筛选参数
       if (selectedRoomType) params.roomType = selectedRoomType
       if (selectedFloor > 0) params.floor = selectedFloor
       if (selectedFacilities.length > 0) params.facilities = selectedFacilities
+
+      // 只看收藏：拉取收藏的教室 _id 列表过滤
+      if (onlyFavorite) {
+        const openid = auth.getUserId()
+        const user = await api.user.getInfo(openid)
+        const favoriteIds = (user && user.favoriteClassrooms) || []
+        if (favoriteIds.length === 0) {
+          this.setData({ classrooms: [] })
+          return
+        }
+        params.classroomIds = favoriteIds
+      }
 
       const result = await api.classroom.searchAvailable(params)
       this.setData({ classrooms: result || [] })
@@ -328,6 +428,15 @@ Page({
     }
 
     this.setData({ submitting: true })
+
+    // ===== 订阅授权：必须在用户点击的同步链路里发起 =====
+    // 订阅消息是「一次性订阅」，授权必须在使用前收集，否则审核结果无法推送。
+    // 这里放在提交之前，且不阻塞提交：用户拒绝授权也照常提交申请。
+    try {
+      await subscribe.requestReviewResult()
+    } catch (e) {
+      // subscribe.request 内部已吞掉异常，这里只是双保险
+    }
 
     try {
       await api.application.submit({

@@ -36,14 +36,19 @@ Page({
     }
 
     try {
+      // 传入 page：旧实现只传 limit，云端没有 skip，触底加载会反复拿到同一页
       const res = await AdminAPI.getAdminNotifications(reset ? 1 : this.data.page, this.data.pageSize)
-      const list = (res && res.data) || []
+      const list = (res && res.list) || []
       const enriched = list.map(n => this._enrich(n))
-      const merged = reset ? enriched : this.data.notifications.concat(enriched)
+      // 追加时按 _id 去重，避免分页边界重叠导致同一条通知出现两次
+      const existing = reset ? [] : this.data.notifications
+      const seen = new Set(existing.map(n => n._id))
+      const merged = existing.concat(enriched.filter(n => !seen.has(n._id)))
       this.setData({
         notifications: merged,
         page: reset ? 2 : this.data.page + 1,
-        hasMore: list.length >= this.data.pageSize,
+        // 用服务端返回的 hasMore 决定是否继续触底加载，不再靠条数猜测
+        hasMore: !!(res && res.hasMore),
         loading: false,
         showEmpty: merged.length === 0,
         emptyText: '暂无通知消息'

@@ -3,6 +3,17 @@ const app = getApp()
 const auth = require('../../utils/auth')
 const api = require('../../utils/api')
 
+/**
+ * 讲次开始时刻表（当天分钟数）
+ * 与云函数 occupySeat / cancelReservation / checkIn 中的时刻表保持一致。
+ * 仅用于前端收敛「签到」入口的显示时机，最终以服务端裁决为准。
+ */
+const LECTURE_START_MINUTES = [
+  8 * 60, 8 * 60 + 55, 9 * 60 + 50, 10 * 60 + 45, 11 * 60 + 40,
+  14 * 60, 14 * 60 + 50, 15 * 60 + 40, 16 * 60 + 40, 17 * 60 + 30,
+  19 * 60 + 30, 20 * 60 + 20, 21 * 60 + 10
+]
+
 Page({
   data: {
     activeTab: 'all',
@@ -48,7 +59,9 @@ Page({
       1: '已通过',
       2: '已拒绝',
       3: '已取消',
-      4: '已完成'
+      4: '已完成',
+      5: '爽约',      // 已批准但未签到（F1 爽约治理）
+      6: '候补中'     // 原时段被占用，等待顺位（F3 候补机制）
     }
     return map[status] || '未知状态'
   },
@@ -118,7 +131,11 @@ Page({
         const formatted = result.map(item => ({
           ...item,
           createdAt: this.formatDate(item.createdAt),
-          rentDate: this.formatDate(item.rentDate)
+          // rentDate 已是 'YYYY-MM-DD' 字符串，直接透传。
+          // 不能走 formatDate：new Date('2026-07-02') 会被按 UTC 零点解析，
+          // 在负偏移时区下会整体差一天。
+          rentDate: this.normalizeDateStr(item.rentDate),
+          _canCheckIn: this.canCheckIn(item)
         }))
 
         this.setData({
@@ -134,10 +151,55 @@ Page({
     }
   },
 
+  /**
+   * 归一化日期为 'YYYY-MM-DD'
+   * - 已是该格式的字符串 → 原样返回（不要过 new Date，否则可能差一天）
+   * - 数字时间戳 / Date → 按本地时区格式化
+   */
+  normalizeDateStr(date) {
+    if (date === undefined || date === null || date === '') return ''
+    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(date)) {
+      return date.slice(0, 10)
+    }
+    return this.formatDate(date)
+  },
+
+  /**
+   * 判断该申请当前是否处于可签到窗口（仅用于前端显示收敛，最终以服务端裁决为准）
+   * 窗口：讲次开始前 30 分钟 ~ 讲次结束后 20 分钟
+   */
+  canCheckIn(item) {
+    if (!item) return false
+    if (item.rentalStatus !== 1) return false          // 仅「已通过」
+    if (item.checkinAt) return false                    // 已签到
+    const dateStr = this.normalizeDateStr(item.rentDate)
+    if (dateStr !== this.todayStr()) return false        // 仅当天
+
+    const starts = LECTURE_START_MINUTES
+    const lectures = Array.isArray(item.rentLectures) ? item.rentLectures : []
+    if (lectures.length === 0) return false
+    const earliest = Math.min(...lectures)
+    const latest = Math.max(...lectures)
+    if (earliest < 0 || latest >= starts.length) return false
+
+    const now = new Date()
+    const nowMin = now.getHours() * 60 + now.getMinutes()
+    const openAt = starts[earliest] - 30
+    const closeAt = starts[latest] + 45 + 20                   // 讲次 45 分钟 + 20 分钟补签
+    return nowMin >= openAt && nowMin <= closeAt
+  },
+
+  /** 本地今天的 'YYYY-MM-DD' */
+  todayStr() {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  },
+
   // 格式化日期
   formatDate(date) {
-    if (!date) return ''
+    if (date === undefined || date === null || date === '') return ''
     const d = typeof date === 'number' ? new Date(date) : new Date(date)
+    if (isNaN(d.getTime())) return String(date)
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   },
 
@@ -221,6 +283,76 @@ Page({
             wx.showToast({ title: error.message || '取消失败', icon: 'none' })
           }
         }
+      }
+    })
+  },
+
+  // ===== 签到（F1 爽约治理）=====
+  // 已批准的申请，在讲次开始前 30 分钟至结束后 20 分钟内可签到。
+  // 有签到 → 申请完结时记为「已完成」；无签到 → 记为「爽约」并影响信用。
+  onCheckIn(e) {
+    const id = e.currentTarget.dataset.id || e.target.dataset.id
+    if (!id) { wx.showToast({ title: '操作失败，请重试', icon: 'none' }); return }
+
+    wx.showModal({
+      title: '确认到场',
+      content: '请确认你已到达教室并准备使用。签到记录将作为本次使用的凭证，未签到将记为爽约。',
+      confirmText: '确认签到',
+      success: async (res) => {
+        if (!res.confirm) return
+        wx.showLoading({ title: '签到中...', mask: true })
+        try {
+          const result = await api.application.checkIn(id, { method: 'manual' })
+          wx.hideLoading()
+          wx.showToast({
+            title: result && result.alreadyCheckedIn ? '已签到' : '签到成功',
+            icon: 'success'
+          })
+          this.refresh()
+        } catch (err) {
+          wx.hideLoading()
+          wx.showToast({ title: err.message || '签到失败', icon: 'none', duration: 2500 })
+        }
+      }
+    })
+  },
+
+  // 扫码签到：扫描教室门口二维码（服务端会校验二维码与申请教室是否一致）
+  onScanCheckIn(e) {
+    const id = e.currentTarget.dataset.id || e.target.dataset.id
+    if (!id) { wx.showToast({ title: '操作失败，请重试', icon: 'none' }); return }
+
+    wx.scanCode({
+      onlyFromCamera: false,
+      scanType: ['qrCode'],
+      success: async (scan) => {
+        // 二维码内容约定为教室号（如 x1337），也兼容整段 URL 中含教室号的情况
+        const raw = String(scan.result || '').trim()
+        const m = raw.match(/[xX]\d{4}/)
+        const classroomID = m ? m[0] : raw
+        if (!classroomID) {
+          wx.showToast({ title: '二维码内容无法识别', icon: 'none' })
+          return
+        }
+        wx.showLoading({ title: '签到中...', mask: true })
+        try {
+          const result = await api.application.checkIn(id, {
+            method: 'qrcode',
+            qrcodeClassroomID: classroomID
+          })
+          wx.hideLoading()
+          wx.showToast({
+            title: result && result.alreadyCheckedIn ? '已签到' : '签到成功',
+            icon: 'success'
+          })
+          this.refresh()
+        } catch (err) {
+          wx.hideLoading()
+          wx.showToast({ title: err.message || '签到失败', icon: 'none', duration: 2500 })
+        }
+      },
+      fail: () => {
+        // 用户取消扫码，不提示错误
       }
     })
   },

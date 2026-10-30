@@ -1,18 +1,71 @@
 @import '../../../styles/admin-theme.wxss';
 
+/* 列表项改为横向布局，右侧留给"已选/选择"标记；左侧预留主色竖条占位，
+   避免选中时出现 6rpx 的横向位移（抖动） */
 .alt-item {
-  padding: 20rpx 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 20rpx 16rpx;
   border-bottom: 2rpx solid var(--adm-border);
+  border-left: 6rpx solid transparent;
+  border-radius: 12rpx;
+  transition: background 0.2s;
 }
 
 .alt-item:last-child {
   border-bottom: none;
 }
 
+/* 选中态：浅主色底 + 左侧主色竖条 + 教室名反色，三重反馈保证一眼可辨 */
+.alt-item--active {
+  background: var(--adm-primary-light);
+  border-left-color: var(--adm-primary);
+}
+
+.alt-item--active .alt-name {
+  background: var(--adm-primary);
+  color: #fff;
+}
+
+.alt-check {
+  flex-shrink: 0;
+  font-size: 24rpx;
+  color: var(--adm-text-muted);
+}
+
+.alt-item--active .alt-check {
+  color: var(--adm-primary);
+  font-weight: 600;
+}
+
+.alt-tip {
+  padding-bottom: 12rpx;
+  font-size: 24rpx;
+  color: var(--adm-text-secondary);
+  line-height: 1.5;
+}
+
+.alt-current {
+  margin-top: 16rpx;
+  font-size: 24rpx;
+  color: var(--adm-text-secondary);
+}
+
+.alt-current-name {
+  color: var(--adm-primary);
+  font-weight: 600;
+}
+
+/* flex: 1 + min-width: 0 让长教室名优先换行而不是把右侧"已选"标记挤出屏幕 */
 .alt-info {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 16rpx;
+  flex: 1;
+  min-width: 0;
 }
 
 .alt-name {
