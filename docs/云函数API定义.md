@@ -26,16 +26,27 @@ wx.cloud.callFunction({
     rentWeek: 'this',            // this 或 next
     rentDayOfWeek: 1,            // 0-4 (周一-周五)
     rentLectures: [2, 3, 4],     // 讲次索引数组
-    minCapacity: 50              // 最小容量
+    minCapacity: 50,             // 最小容量
+    expectedAttendeeCount: 45    // 可选：期望人数，用于容量贴合度排序；缺省则退化为容量升序
   }
 })
 ```
+
+**排序规则（F5 可用教室智能排序）**：
+
+1. `|containNumber - expectedAttendeeCount|` 升序（容量最贴合优先；未传 `expectedAttendeeCount` 时退化为容量升序，即较小教室优先）；
+2. 收藏优先（`Users.favoriteClassrooms`，身份取自 `cloud.getWXContext().OPENID`）；
+3. 历史使用过优先（该用户在 `Applications` 中提交过的教室，取最近 50 条）；
+4. `_id` 升序兜底，保证同分项顺序稳定。
+
+排序在服务端完成，且「先排序后截断」（最多返回 200 间）；收藏/历史各只查一次（无 N+1），任一读取失败只记日志、不影响主流程。
 
 **返回数据**：
 ```javascript
 {
   code: 0,
-  message: 'success',
+  message: '找到 12 间可用教室',
+  sortedBy: '容量最贴合 → 收藏优先 → 历史使用优先 → _id 兜底',  // 顶层字段，说明本次权重
   data: [
     {
       _id: 'classroom_001',
@@ -43,12 +54,15 @@ wx.cloud.callFunction({
       buildingBelong: '一号教学楼',
       containNumber: 90,
       description: '多媒体教室，配备投影仪',
-      availability: [0, 0, 0]   // 对应讲次的状态
+      availability: [0, 0, 0],  // 对应讲次的状态
+      _sortReason: '你收藏过'    // '容量最贴合' | '你收藏过' | '曾申请过' | ''
     },
     // ... 更多教室
   ]
 }
 ```
+
+> 注意：小程序端 `utils/request.js` 只向页面透出 `result.data`，因此页面拿不到顶层 `sortedBy`（页面侧的排序依据用每项的 `_sortReason`）；`sortedBy` 主要用于控制台/调试排查。
 
 **云函数实现**：详见 [searchAvailableClassrooms.js](#)
 
