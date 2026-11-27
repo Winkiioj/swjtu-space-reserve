@@ -1,0 +1,15 @@
+{
+    "name": "loadTest",
+    "version": "1.0.0",
+    "description": "云端只读并发压测",
+    "main": "index.js",
+    "scripts": {
+        "test": "node index.js"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "dependencies": {
+        "wx-server-sdk": "latest"
+    }
+}
