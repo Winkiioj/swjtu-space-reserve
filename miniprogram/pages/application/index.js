@@ -4,15 +4,11 @@ const auth = require('../../utils/auth')
 const api = require('../../utils/api')
 
 /**
- * 讲次开始时刻表（当天分钟数）
- * 与云函数 occupySeat / cancelReservation / checkIn 中的时刻表保持一致。
+ * 讲次开始时刻表取自 utils/lectures.js（唯一真源）。
  * 仅用于前端收敛「签到」入口的显示时机，最终以服务端裁决为准。
+ * 历史上此处第 2/4/5 节写错（08:55/10:45/11:40），会让签到按钮提前/延后出现。
  */
-const LECTURE_START_MINUTES = [
-  8 * 60, 8 * 60 + 55, 9 * 60 + 50, 10 * 60 + 45, 11 * 60 + 40,
-  14 * 60, 14 * 60 + 50, 15 * 60 + 40, 16 * 60 + 40, 17 * 60 + 30,
-  19 * 60 + 30, 20 * 60 + 20, 21 * 60 + 10
-]
+const { LECTURE_START_MINUTES } = require('../../utils/lectures')
 
 Page({
   data: {

@@ -3,6 +3,8 @@
  * 整合学生端与管理员端功能
  */
 const auth = require('./utils/auth')
+// 节次时刻表：唯一真源在 utils/lectures.js（与云函数 _shared/constants.js 镜像）
+const { LECTURE_TIMES, LECTURE_START_MINUTES } = require('./utils/lectures')
 
 App({
   globalData: {
@@ -18,22 +20,9 @@ App({
       maxAdvanceDays: 30,
       maxPendingApplications: 5,
       lectureConfig: {
-        total: 13,
-        times: [
-          { index: 0, label: '第1讲', time: '8:00-8:45' },
-          { index: 1, label: '第2讲', time: '8:55-9:40' },
-          { index: 2, label: '第3讲', time: '9:50-10:35' },
-          { index: 3, label: '第4讲', time: '10:45-11:30' },
-          { index: 4, label: '第5讲', time: '11:40-12:25' },
-          { index: 5, label: '第6讲', time: '14:00-14:45' },
-          { index: 6, label: '第7讲', time: '14:50-15:35' },
-          { index: 7, label: '第8讲', time: '15:40-16:25' },
-          { index: 8, label: '第9讲', time: '16:40-17:25' },
-          { index: 9, label: '第10讲', time: '17:30-18:15' },
-          { index: 10, label: '第11讲', time: '19:30-20:15' },
-          { index: 11, label: '第12讲', time: '20:20-21:05' },
-          { index: 12, label: '第13讲', time: '21:10-21:55' }
-        ]
+        total: LECTURE_TIMES.length,
+        // 由 utils/lectures.js 生成，避免与云函数时间表不一致
+        times: LECTURE_TIMES.map(t => ({ index: t.index, label: t.label, time: t.time }))
       },
       statusMap: {
         application: { 0: '待审核', 1: '已批准', 2: '已拒绝', 3: '已取消', 4: '已完成', 5: '爽约', 6: '候补中' },

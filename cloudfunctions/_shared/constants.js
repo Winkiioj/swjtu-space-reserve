@@ -36,6 +36,67 @@ const NO_SHOW_RULES = {
   CHECKIN_CLOSE_MINUTES_AFTER: 20
 }
 
+// ============================================================================
+// 节次时刻表（唯一真源）
+//
+// 数据来源：**西南交通大学 2026—2027 学年第一学期校历**「上课时间表」。
+// 每天 13 节，每节 45 分钟。
+//
+// ⚠️ 历史上这张表在 5 个云函数 + 4 个前端文件里各抄了一份，且第 2/4/5 节
+//    写错了（08:55 / 10:45 / 11:40，校历为 08:50 / 10:40 / 11:30）。
+//    错误会直接影响：
+//      - 签到窗口（开始前 30 分钟 ~ 结束后 20 分钟）
+//      - 「讲次是否已开始」导致能否取消
+//      - 座位预约的过期判定
+//    现在统一收敛到此处，前端另有一份镜像 miniprogram/utils/lectures.js，
+//    两者一致性由 scripts/test-lectures.js 校验。
+// ============================================================================
+
+/** 每节时长（分钟） */
+const LECTURE_DURATION_MINUTES = 45
+
+/**
+ * 13 节的开始时刻（当天分钟数，0 点起算）
+ * 索引 0 = 第 1 节
+ */
+const LECTURE_START_MINUTES = [
+  8 * 60,       // 第01节 08:00
+  8 * 60 + 50,  // 第02节 08:50   ← 曾误写为 08:55
+  9 * 60 + 50,  // 第03节 09:50
+  10 * 60 + 40, // 第04节 10:40   ← 曾误写为 10:45
+  11 * 60 + 30, // 第05节 11:30   ← 曾误写为 11:40
+  14 * 60,      // 第06节 14:00
+  14 * 60 + 50, // 第07节 14:50
+  15 * 60 + 40, // 第08节 15:40
+  16 * 60 + 40, // 第09节 16:40
+  17 * 60 + 30, // 第10节 17:30
+  19 * 60 + 30, // 第11节 19:30
+  20 * 60 + 20, // 第12节 20:20
+  21 * 60 + 10  // 第13节 21:10
+]
+
+/** 13 节的结束时刻（当天分钟数） */
+const LECTURE_END_MINUTES = LECTURE_START_MINUTES.map(m => m + LECTURE_DURATION_MINUTES)
+
+/**
+ * 13 节的「过期阈值」= 结束时刻 + 签到宽限（20 分钟）
+ * 座位预约在超过该阈值后视为过期、可被定时任务回收
+ */
+const LECTURE_EXPIRY_MINUTES = LECTURE_END_MINUTES.map(
+  m => m + NO_SHOW_RULES.CHECKIN_CLOSE_MINUTES_AFTER
+)
+
+/**
+ * 把「当天分钟数」格式化为 HH:MM
+ * @param {number} minutes
+ * @returns {string}
+ */
+function formatMinutesAsTime(minutes) {
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+}
+
 // 撤回时限常量（2小时，单位毫秒）
 const REVIEW_EXPIRY_MS = 2 * 60 * 60 * 1000
 
@@ -114,6 +175,11 @@ module.exports = {
   MATRIX_DAYS,
   MATRIX_LECTURES,
   MATRIX_VALUES,
+  LECTURE_DURATION_MINUTES,
+  LECTURE_START_MINUTES,
+  LECTURE_END_MINUTES,
+  LECTURE_EXPIRY_MINUTES,
+  formatMinutesAsTime,
   AUDIT_ACTIONS,
   ROOM_TYPES,
   FACILITIES,

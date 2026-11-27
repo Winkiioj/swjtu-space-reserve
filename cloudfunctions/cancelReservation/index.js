@@ -2,23 +2,8 @@ const cloud = require('wx-server-sdk')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const { todayCN, minutesOfDayCN, seatMatrixFieldOfCN, isValidSeatMatrix } = require('./date')
-
-// 讲次过期阈值（结束时间 + 20分钟），用于判断是否已过期
-const LECTURE_EXPIRY_MINUTES = [
-  9 * 60 + 5,    // 第1讲  08:00-08:45 + 20min → 09:05
-  10 * 60 + 0,   // 第2讲  08:55-09:40 + 20min → 10:00
-  10 * 60 + 55,  // 第3讲  09:50-10:35 + 20min → 10:55
-  11 * 60 + 50,  // 第4讲  10:45-11:30 + 20min → 11:50
-  12 * 60 + 45,  // 第5讲  11:40-12:25 + 20min → 12:45
-  15 * 60 + 5,   // 第6讲  14:00-14:45 + 20min → 15:05
-  15 * 60 + 55,  // 第7讲  14:50-15:35 + 20min → 15:55
-  16 * 60 + 45,  // 第8讲  15:40-16:25 + 20min → 16:45
-  17 * 60 + 45,  // 第9讲  16:40-17:25 + 20min → 17:45
-  18 * 60 + 35,  // 第10讲 17:30-18:15 + 20min → 18:35
-  20 * 60 + 35,  // 第11讲 19:30-20:15 + 20min → 20:35
-  21 * 60 + 25,  // 第12讲 20:20-21:05 + 20min → 21:25
-  22 * 60 + 15   // 第13讲 21:10-21:55 + 20min → 22:15
-]
+// 讲次过期阈值（结束 + 签到宽限）：唯一真源在 _shared/constants.js
+const { LECTURE_EXPIRY_MINUTES } = require('./constants')
 
 /**
  * 判断预约是否已过期

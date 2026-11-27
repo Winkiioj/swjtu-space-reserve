@@ -11,6 +11,7 @@ const cloud = require('wx-server-sdk')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const { todayCN, minutesOfDayCN } = require('./date')
+const { LECTURE_START_MINUTES } = require('./constants')
 
 /**
  * 获取申请详情
@@ -84,25 +85,8 @@ function restoreMatrixToAvailable(matrix, dayOfWeek, lectures) {
     return newMatrix
 }
 
-/**
- * 讲次开始时刻表（当天分钟数），用于判断「讲次是否已开始」
- * 与 occupySeat / cancelReservation 中的时刻表保持一致
- */
-const LECTURE_START_MINUTES = [
-  8 * 60,       // 第1讲  08:00
-  8 * 60 + 55,  // 第2讲  08:55
-  9 * 60 + 50,  // 第3讲  09:50
-  10 * 60 + 45, // 第4讲  10:45
-  11 * 60 + 40, // 第5讲  11:40
-  14 * 60,      // 第6讲  14:00
-  14 * 60 + 50, // 第7讲  14:50
-  15 * 60 + 40, // 第8讲  15:40
-  16 * 60 + 40, // 第9讲  16:40
-  17 * 60 + 30, // 第10讲 17:30
-  19 * 60 + 30, // 第11讲 19:30
-  20 * 60 + 20, // 第12讲 20:20
-  21 * 60 + 10  // 第13讲 21:10
-]
+// 讲次开始时刻表已收敛到 _shared/constants.js（唯一真源）
+// 注意：第 2/4/5 节曾误写为 08:55 / 10:45 / 11:40，校历为 08:50 / 10:40 / 11:30
 
 /**
  * 判断已批准的申请是否还允许取消（讲次未开始）

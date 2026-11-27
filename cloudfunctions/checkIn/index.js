@@ -30,21 +30,8 @@ const cloud = require('wx-server-sdk')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const { success, fail } = require('./response')
-const { NO_SHOW_RULES } = require('./constants')
+const { NO_SHOW_RULES, LECTURE_START_MINUTES, LECTURE_END_MINUTES } = require('./constants')
 const { todayCN, minutesOfDayCN } = require('./date')
-
-/**
- * 讲次开始/结束时刻表（当天分钟数）
- * 与 occupySeat / cancelReservation / cancelApplication 中的时刻表保持一致
- */
-const LECTURE_START_MINUTES = [
-  8 * 60, 8 * 60 + 55, 9 * 60 + 50, 10 * 60 + 45, 11 * 60 + 40,
-  14 * 60, 14 * 60 + 50, 15 * 60 + 40, 16 * 60 + 40, 17 * 60 + 30,
-  19 * 60 + 30, 20 * 60 + 20, 21 * 60 + 10
-]
-
-/** 讲次结束时刻表 = 每讲 45 分钟 */
-const LECTURE_END_MINUTES = LECTURE_START_MINUTES.map(m => m + 45)
 
 /** 两点间距离（米），Haversine */
 function distanceMeters(lat1, lon1, lat2, lon2) {
