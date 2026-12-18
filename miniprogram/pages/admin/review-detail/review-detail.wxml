@@ -1,8 +1,6 @@
 <view class="adm-page">
-  <!-- 申请信息 -->
   <view class="adm-card">
     <view class="adm-section-title">申请信息</view>
-
     <view class="adm-info-row">
       <text class="adm-info-label">申请人</text>
       <text class="adm-info-value">{{applicantName}} ({{application.proposerID}})</text>
@@ -41,37 +39,56 @@
     </view>
     <view wx:if="{{isReviewed}}" class="adm-info-row">
       <text class="adm-info-label">审核状态</text>
-      <text class="adm-info-value"><text class="adm-badge {{application.rentalStatus === 1 ? 'adm-badge-approved' : 'adm-badge-rejected'}}">{{statusText}}</text></text>
+      <text class="adm-info-value"><text class="adm-badge {{statusBadgeClass}}">{{statusText}}</text></text>
     </view>
     <view wx:if="{{application.rentalStatus === 2 && application.rejectionReason}}" class="adm-info-row">
       <text class="adm-info-label">拒绝原因</text>
       <text class="adm-info-value">{{application.rejectionReason}}</text>
     </view>
+    <view wx:if="{{application.rentalStatus === 1 && revokeCountdown}}" class="adm-info-row">
+      <text class="adm-info-label">撤回倒计时</text>
+      <text class="adm-info-value {{canRevoke ? '' : 'adm-text-expired'}}">{{revokeCountdown}}</text>
+    </view>
   </view>
 
-  <!-- 替代教室（只读展示，未审核时才显示） -->
   <view wx:if="{{!isReviewed}}" class="adm-card">
     <view class="adm-section-title">推荐替代教室</view>
-    <view wx:for="{{alternatives}}" wx:key="index" class="alt-item">
-      <view class="alt-info">
-        <text class="alt-name">{{item.buildingBelong}} {{item.classroomID}}</text>
-        <text class="alt-capacity">容量 {{item.containNumber}} 人</text>
+    <!-- 空态不渲染任何可选 UI，避免管理员对着点不动的列表猜测默认行为 -->
+    <block wx:if="{{alternatives.length > 0}}">
+      <view class="alt-tip">可选。不选择时默认使用原教室。</view>
+      <view class="alt-list">
+        <!-- 「使用原教室」作为显式选项与替代教室并列，让默认行为可见、可回退 -->
+        <view class="alt-item {{selectedAlternativeId === '' ? 'alt-item--active' : ''}}" bindtap="onUseOriginalClassroom">
+          <view class="alt-info">
+            <text class="alt-name">使用原教室</text>
+            <text class="alt-capacity">{{classroomInfo.buildingBelong}} {{classroomInfo.classroomID}} · 容量 {{classroomInfo.containNumber}} 人</text>
+          </view>
+          <text class="alt-check">{{selectedAlternativeId === '' ? '已选' : '选择'}}</text>
+        </view>
+        <view wx:for="{{alternatives}}" wx:key="_id"
+              class="alt-item {{selectedAlternativeId === item._id ? 'alt-item--active' : ''}}"
+              data-id="{{item._id}}" bindtap="onSelectAlternative">
+          <view class="alt-info">
+            <text class="alt-name">{{item.buildingBelong}} {{item.classroomID}}</text>
+            <text class="alt-capacity">容量 {{item.containNumber}} 人</text>
+          </view>
+          <text class="alt-check">{{selectedAlternativeId === item._id ? '已选' : '选择'}}</text>
+        </view>
       </view>
-    </view>
+      <view class="alt-current">批准后将使用：<text class="alt-current-name">{{selectedAlternativeLabel}}</text></view>
+    </block>
     <view wx:if="{{alternatives.length === 0}}" class="adm-empty" style="padding: 30rpx 0;">
-      <text>暂无其他可用教室</text>
+      <text>暂无其他可用教室，将使用原教室</text>
     </view>
   </view>
 
-  <!-- 操作按钮 -->
   <view class="action-buttons">
     <block wx:if="{{!isReviewed}}">
-      <view class="adm-btn adm-btn-primary {{processing ? 'adm-btn-disabled' : ''}}" hover-class="adm-btn-active" bindtap="{{processing ? '' : 'approve'}}">通过申请</view>
-      <view wx:if="{{alternatives.length > 0}}" class="adm-btn adm-btn-warning {{processing ? 'adm-btn-disabled' : ''}}" hover-class="adm-btn-active" bindtap="{{processing ? '' : 'rejectWithRecommend'}}">拒绝并推荐替代教室</view>
-      <view class="adm-btn adm-btn-danger {{processing ? 'adm-btn-disabled' : ''}}" hover-class="adm-btn-active" bindtap="{{processing ? '' : 'reject'}}">拒绝申请</view>
+      <view class="adm-btn adm-btn-primary {{btnApproving ? 'adm-btn-disabled' : ''}}" hover-class="adm-btn-active" bindtap="onApprove">通过申请</view>
+      <view class="adm-btn adm-btn-danger {{processing ? 'adm-btn-disabled' : ''}}" hover-class="adm-btn-active" bindtap="onReject">拒绝申请</view>
     </block>
     <block wx:else>
-      <view class="adm-btn adm-btn-warning {{processing ? 'adm-btn-disabled' : ''}}" hover-class="adm-btn-active" bindtap="{{processing ? '' : 'revoke'}}">撤销审核</view>
+      <view class="adm-btn {{canRevoke ? 'adm-btn-warning' : 'adm-btn-disabled'}}" hover-class="adm-btn-active" bindtap="onRevoke">{{canRevoke ? '撤销审核' : '已过撤回时限'}}</view>
     </block>
   </view>
 </view>

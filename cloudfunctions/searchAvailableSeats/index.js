@@ -1,6 +1,7 @@
 const cloud = require('wx-server-sdk')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const { isValidSeatMatrix } = require('./date')
 
 // 已知楼层范围 1~6
 const FLOORS = [1, 2, 3, 4, 5, 6]
@@ -35,8 +36,10 @@ exports.main = async (event, context) => {
   const available = []
   for (let seat of allSeats) {
     const matrix = seat[matrixField]
-    if (!Array.isArray(matrix) || matrix.length < 13) {
-      console.warn(`座位 ${seat.seatID} 矩阵无效，跳过`)
+    // 必须排除嵌套数组：历史上 importSeats 写入过 5×13，
+    // 而 5×13 的 length 恰好是 5，仅用 length >= 13 判断会漏掉它。
+    if (!isValidSeatMatrix(matrix)) {
+      console.warn(`座位 ${seat.seatID} 的 ${matrixField} 形状非法，跳过`)
       continue
     }
     let canUse = true

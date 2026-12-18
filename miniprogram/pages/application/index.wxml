@@ -23,10 +23,34 @@
         <view class="card-status s{{app.rentalStatus}}">{{getStatusText(app.rentalStatus)}}</view>
       </view>
       <text class="card-reason">{{app.rentalDetail || ''}}</text>
+
+      <!-- 已签到标记：作为该次使用的凭证 -->
+      <view wx:if="{{app.checkinAt}}" class="card-checkin">
+        <text>✅ 已签到（{{app.checkinMethod === 'qrcode' ? '扫码' : app.checkinMethod === 'geo' ? '定位' : '手动确认'}}）</text>
+      </view>
+
       <view class="card-bottom">
         <text class="card-date">{{app.createdAt || ''}}</text>
-        <view wx:if="{{app.rentalStatus === 0 || app.rentalStatus === 1}}" class="card-cancel" catchtap="onCancel" data-id="{{app._id}}">
-          <text>取消</text>
+        <view class="card-actions">
+          <!-- 签到入口：仅「已通过」且未签到、且处于可签到窗口时显示。
+               窗口由服务端最终裁决，前端只做可见性收敛（今天 + 已通过 + 未签到）。 -->
+          <view
+            wx:if="{{app.rentalStatus === 1 && !app.checkinAt && app._canCheckIn}}"
+            class="card-checkin-btn"
+            catchtap="onCheckIn"
+            data-id="{{app._id}}"
+          ><text>签到</text></view>
+
+          <view
+            wx:if="{{app.rentalStatus === 1 && !app.checkinAt && app._canCheckIn}}"
+            class="card-scan-btn"
+            catchtap="onScanCheckIn"
+            data-id="{{app._id}}"
+          ><text>扫码</text></view>
+
+          <view wx:if="{{app.rentalStatus === 0 || app.rentalStatus === 1}}" class="card-cancel" catchtap="onCancel" data-id="{{app._id}}">
+            <text>取消</text>
+          </view>
         </view>
       </view>
     </view>

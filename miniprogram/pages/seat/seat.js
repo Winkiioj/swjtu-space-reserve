@@ -1,7 +1,33 @@
-const PERIOD_MAP = {
-  morning: { indices: [0, 1, 2, 3, 4], label: '上午', icon: '🌅', time: '08:00 - 12:25' },
-  afternoon: { indices: [5, 6, 7, 8, 9], label: '下午', icon: '☀️', time: '14:00 - 18:15' },
-  evening: { indices: [10, 11, 12], label: '晚上', icon: '🌙', time: '19:30 - 21:55' }
+// 讲次时刻表取自 utils/lectures.js（唯一真源，与云函数 _shared/constants.js 镜像）
+// 历史上此处第 2/4/5 节写错（08:55/10:45/11:40），既会错误过滤掉尚可预约的讲次，
+// 也会让"上午 08:00 - 12:25"这类分组时间显示错误（第5节实际 12:15 结束）。
+const { LECTURE_TIMES, LECTURE_START_MINUTES } = require('../../utils/lectures')
+
+/** 半天分组的构成（时间范围由 LECTURE_TIMES 推导，不写死） */
+const PERIOD_GROUPS = {
+  morning: { indices: [0, 1, 2, 3, 4], label: '上午', icon: '🌅' },
+  afternoon: { indices: [5, 6, 7, 8, 9], label: '下午', icon: '☀️' },
+  evening: { indices: [10, 11, 12], label: '晚上', icon: '🌙' }
+}
+
+/** 取一组讲次的时间范围，如 '08:00 - 12:15' */
+function rangeOf(indices) {
+  const first = LECTURE_TIMES[indices[0]]
+  const last = LECTURE_TIMES[indices[indices.length - 1]]
+  return `${first.start} - ${last.end}`
+}
+
+const PERIOD_MAP = {}
+Object.keys(PERIOD_GROUPS).forEach(key => {
+  const g = PERIOD_GROUPS[key]
+  PERIOD_MAP[key] = { ...g, time: rangeOf(g.indices) }
+})
+
+/** 供 wxml 直接绑定，避免模板里写死时间 */
+const PERIOD_RANGES = {
+  morning: PERIOD_MAP.morning.time,
+  afternoon: PERIOD_MAP.afternoon.time,
+  evening: PERIOD_MAP.evening.time
 }
 
 const auth = require('../../utils/auth')
@@ -16,6 +42,7 @@ Page({
     morningLectures: [],
     afternoonLectures: [],
     eveningLectures: [],
+    periodRanges: PERIOD_RANGES,
     periodStates: { morning: false, afternoon: false, evening: false },
     periodCounts: { morning: 0, afternoon: 0, evening: 0 }
   },
@@ -53,6 +80,9 @@ Page({
         }
       })
     }
+
+    // 每次回到页面时刷新讲次列表（可能跨时间段后需要过滤）
+    this.buildLectureGroups()
   },
 
   formatDate(date) {
@@ -63,22 +93,52 @@ Page({
   },
 
   /**
-   * 从全局配置构建讲次分组，每个 item 自带 isSelected 标记
-   * WXML 只读 item.isSelected，不做 indexOf 运算，避免模板引擎兼容性问题
+   * 获取当前已过去的讲次索引集合（仅对"今天"有效）
+   */
+  _getPastLectureIndices() {
+    const now = new Date()
+    const nowMinutes = now.getHours() * 60 + now.getMinutes()
+    const past = new Set()
+    for (let i = 0; i < LECTURE_START_MINUTES.length; i++) {
+      if (nowMinutes >= LECTURE_START_MINUTES[i]) {
+        past.add(i)
+      }
+    }
+    return past
+  },
+
+  /**
+   * 从全局配置构建讲次分组，每个 item 自带 isSelected、isPast 标记
+   * 如果选了"今天"，则已开始的讲次标记为 isPast 且不可选
    */
   buildLectureGroups() {
     const config = app.globalData.config.lectureConfig.times
+    const pastIndices = this.data.dayType === 'this' ? this._getPastLectureIndices() : new Set()
+
     const all = config.map(t => ({
       index: t.index,
       label: t.label,
       time: t.time,
-      isSelected: false
+      isSelected: false,
+      isPast: pastIndices.has(t.index)
     }))
+
     this.setData({
       morningLectures: all.filter(t => t.index >= 0 && t.index <= 4),
       afternoonLectures: all.filter(t => t.index >= 5 && t.index <= 9),
       eveningLectures: all.filter(t => t.index >= 10 && t.index <= 12)
     })
+
+    // 清除已选中的已过去讲次
+    const { selectedLectures } = this.data
+    if (selectedLectures.length > 0) {
+      const valid = selectedLectures.filter(i => !pastIndices.has(i))
+      if (valid.length !== selectedLectures.length) {
+        this.setData({ selectedLectures: valid })
+        this._syncSelectionToItems(valid)
+        this.updatePeriodStates()
+      }
+    }
   },
 
   /**
@@ -113,14 +173,17 @@ Page({
   togglePeriod(e) {
     const period = e.currentTarget.dataset.period
     const indices = PERIOD_MAP[period].indices
+    // 过滤掉已过去的讲次
+    const pastIndices = this.data.dayType === 'this' ? this._getPastLectureIndices() : new Set()
+    const availableIndices = indices.filter(i => !pastIndices.has(i))
     const { selectedLectures } = this.data
-    const allSelected = indices.every(i => selectedLectures.indexOf(i) !== -1)
+    const allSelected = availableIndices.every(i => selectedLectures.indexOf(i) !== -1)
     let newSelected
     if (allSelected) {
       newSelected = selectedLectures.filter(i => indices.indexOf(i) === -1)
     } else {
       const set = new Set(selectedLectures)
-      indices.forEach(i => set.add(i))
+      availableIndices.forEach(i => set.add(i))
       newSelected = Array.from(set)
     }
     this.setData({ selectedLectures: newSelected })
@@ -133,6 +196,16 @@ Page({
    */
   onLectureChange(e) {
     const index = parseInt(e.currentTarget.dataset.index)
+
+    // 已过去的讲次不可选
+    if (this.data.dayType === 'this') {
+      const pastIndices = this._getPastLectureIndices()
+      if (pastIndices.has(index)) {
+        wx.showToast({ title: '该时段已开始，不可预约', icon: 'none' })
+        return
+      }
+    }
+
     let { selectedLectures } = this.data
     const idx = selectedLectures.indexOf(index)
     if (idx !== -1) {
@@ -147,6 +220,8 @@ Page({
 
   onDateChange(e) {
     this.setData({ dayType: e.detail.value })
+    // 切换日期后重新构建讲次列表（"今天"需要过滤已过去讲次）
+    this.buildLectureGroups()
   },
 
   searchSeats() {

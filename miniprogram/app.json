@@ -11,10 +11,22 @@
     "pages/seat-result/seat-result",
     "pages/my-reservations/my-reservations",
     "pages/manager-login/manager-login",
-    "pages/admin/dashboard/dashboard",
-    "pages/admin/review-list/review-list",
-    "pages/admin/review-detail/review-detail",
-    "pages/admin/init-data/init-data"
+    "pages/notifications/notifications"
+  ],
+  "subPackages": [
+    {
+      "root": "pages/admin",
+      "name": "admin",
+      "pages": [
+        "dashboard/dashboard",
+        "review-list/review-list",
+        "review-detail/review-detail",
+        "init-data/init-data",
+        "notifications/notifications",
+        "profile/profile",
+        "users/users"
+      ]
+    }
   ],
   "window": {
     "backgroundColor": "#f5f5f5",
@@ -55,6 +67,14 @@
         "selectedIconPath": "images/tab/mine-active.png"
       }
     ]
+  },
+  "preloadRule": {
+    "pages/manager-login/manager-login": {
+      "network": "all",
+      "packages": [
+        "admin"
+      ]
+    }
   },
   "sitemapLocation": "sitemap.json",
   "style": "v2"
