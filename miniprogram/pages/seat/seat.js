@@ -38,6 +38,12 @@ Page({
   },
 
   onLoad() {
+    this.refreshDates()
+    this.buildLectureGroups()
+  },
+
+  /** 重算今天/明天日期（onLoad 与 onShow 都必须调用，见 BUG-14） */
+  refreshDates() {
     const today = new Date()
     const tomorrow = new Date(today)
     tomorrow.setDate(today.getDate() + 1)
@@ -45,7 +51,6 @@ Page({
       todayDate: this.formatDate(today),
       tomorrowDate: this.formatDate(tomorrow)
     })
-    this.buildLectureGroups()
   },
 
   onShow() {
@@ -69,6 +74,19 @@ Page({
           }
         }
       })
+    }
+
+    // BUG-14：页面常驻（tabBar）时不会重新 onLoad，跨天后必须重算日期，
+    // 否则 dayType='this' 仍指向昨天，导致"今天已开始讲次"过滤与查询都基于错误日期
+    const prevToday = this.data.todayDate
+    this.refreshDates()
+    if (prevToday && prevToday !== this.data.todayDate) {
+      this.setData({
+        selectedLectures: [],
+        periodStates: { morning: false, afternoon: false, evening: false },
+        periodCounts: { morning: 0, afternoon: 0, evening: 0 }
+      })
+      wx.showToast({ title: '日期已变更，请重新选择时段', icon: 'none' })
     }
 
     // 每次回到页面时刷新讲次列表（可能跨时间段后需要过滤）

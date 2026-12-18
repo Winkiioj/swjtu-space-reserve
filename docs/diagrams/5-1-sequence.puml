@@ -1,0 +1,51 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FAF7F3
+skinparam defaultFontName SimHei
+skinparam defaultFontSize 13
+skinparam sequenceArrowThickness 2
+skinparam sequenceParticipantBackgroundColor #E8F8EE
+skinparam sequenceParticipantBorderColor #555
+skinparam sequenceLifeLineBorderColor #999
+
+title 图 5-1 座位预约时序图
+
+actor "用户" as user
+participant "seat页\n讲次选择" as seat
+participant "seat-result页\n座位查询" as result
+participant "occupySeat\n云函数" as cloud
+participant "CloudBase\n云数据库" as db
+
+== 座位查询 ==
+user -> seat : 选择今天/明天
+user -> seat : 勾选讲次
+seat -> cloud : searchAvailableSeats\ndayType, lectures
+cloud -> db : 分批查询Seats集合\n(每批100条)
+db --> cloud : 全馆空闲座位
+cloud --> seat : 空闲座位列表
+seat -> result : navigateTo\n传递dayType+lectures+date
+
+== 区域详情 ==
+user -> result : 选择楼层+区域
+result -> cloud : getAreaSeats\nareaBelong, dayType, lectures
+cloud -> db : 查询区域内全部座位
+db --> cloud : 座位状态矩阵
+cloud --> result : 座位列表(含isAvailable)
+
+== 预约确认 ==
+user -> result : 点击空闲座位→确认
+result -> cloud : occupySeat\nseatId, dayType, lectures, date
+
+cloud -> cloud : 校验: 今天是已开始讲次?
+cloud -> cloud : 校验: 同人同日期冲突?
+cloud -> cloud : 校验: 座位是否被占?
+
+cloud -> db : startTransaction
+cloud -> db : 更新Seats矩阵(0→1)
+cloud -> db : 创建Reservation(status=active)
+cloud -> db : commit
+db --> cloud : 事务成功
+cloud --> result : code:0, 预约成功
+result --> user : Toast: 预约成功
+
+@enduml

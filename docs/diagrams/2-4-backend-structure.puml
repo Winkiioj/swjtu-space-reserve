@@ -1,0 +1,43 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FAF7F3
+skinparam defaultFontName SimHei
+skinparam defaultFontSize 12
+skinparam packageBackgroundColor #F0F4F8
+skinparam packageBorderColor #555
+skinparam rectangleBorderColor #555
+skinparam arrowColor #555
+skinparam databaseBorderColor #555
+skinparam nodeBackgroundColor #FFFFFF
+
+title 图 2-4 云端子系统结构
+
+rectangle "用户端接口" as api #FFFFFF {
+  node "searchAvailableSeats\n查询空闲座位" as sas
+  node "getAreaSeats\n获取区域座位详情" as gas
+  node "occupySeat\n预约座位(事务)" as os
+  node "cancelReservation\n取消预约(事务)" as cr
+  node "getUserReservations\n获取我的预约" as gur
+}
+
+rectangle "定时任务" as cron #FFF3E0 {
+  node "dailySeatProgress\n每日0点·180座矩阵轮转\n标记昨日预约过期" as dsp
+  node "expireReservations\n每5分钟·讲次+20min过期\n释放座位矩阵" as er
+}
+
+rectangle "数据维护" as admin #F3E8FF {
+  node "initSeats\n初始化座位\n6层×5区×6座" as is
+  node "fixSeatMatrix\n修复损坏矩阵" as fsm
+  node "dailyReset\n手动重置(备用)" as dr
+}
+
+database "   Seats\n   座位数据" as seats
+database "   Reservations\n   预约记录" as res
+
+api -down-> seats
+api -down-> res
+cron -down-> seats
+cron -down-> res
+admin -down-> seats
+
+@enduml

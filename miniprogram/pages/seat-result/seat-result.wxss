@@ -1,15 +1,361 @@
-@import '../seat/seat.wxss';
+/* pages/seat-result/seat-result.wxss
+ *
+ * ⚠️ 背景（BUG-13）：本页 wxml 使用的 .section / .filter-* / .map-* / .room-* / .seat-*
+ *    等类原先只定义在 pages/seat/seat.wxss 中。WXSS 是**页面级作用域**，
+ *    因此本页长期处于"无样式渲染"状态（座位图退化成裸文字块）。
+ *
+ * 处理原则（实施计划 §0.4 约束 X4）：
+ *   - 只向本文件新增，**不删改** pages/seat/seat.wxss
+ *   - **不动** app.wxss
+ *   - 视觉风格与 seat.wxss 保持一致（同一套圆角/阴影/主色）
+ */
 
-/* 两行操作栏（返回按钮与标题对齐）微调 */
+/* ========== 顶部摘要 ========== */
 .header-link {
+  color: #1677ff;
   font-size: 26rpx;
-  color: #07c160;
+}
+
+/* ========== 卡片区块 ========== */
+.section {
+  background: #fff;
+  border-radius: 24rpx;
+  padding: 32rpx;
+  margin-bottom: 24rpx;
+  box-shadow: 0 4rpx 20rpx rgba(0, 0, 0, 0.04);
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  margin-bottom: 24rpx;
+}
+
+.section-icon {
+  font-size: 32rpx;
+  margin-right: 10rpx;
+}
+
+.section-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #1a1a2e;
+}
+
+.section-count {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: #bbb;
+  font-weight: 400;
+}
+
+/* ========== 筛选行 ========== */
+.filter-section {
+  padding-bottom: 24rpx;
+}
+
+.filter-row {
+  display: flex;
+  align-items: flex-start;
+  margin-bottom: 20rpx;
+}
+
+.filter-label {
+  width: 80rpx;
+  font-size: 26rpx;
+  line-height: 64rpx;
+  color: #888;
+  flex-shrink: 0;
+}
+
+.filter-options {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+}
+
+.filter-tag {
+  padding: 12rpx 32rpx;
+  border-radius: 40rpx;
+  font-size: 26rpx;
+  background: #f5f6fa;
+  color: #555;
+  border: 2rpx solid #eee;
+  transition: all 0.15s;
+  line-height: 1.4;
+}
+
+.filter-tag:active {
+  transform: scale(0.95);
+}
+
+.filter-tag-active {
+  background: linear-gradient(135deg, #1989fa 0%, #3f9eff 100%);
+  color: #fff;
+  border-color: #1989fa;
+  box-shadow: 0 4rpx 16rpx rgba(25, 137, 250, 0.25);
+}
+
+.filter-btn {
+  height: 80rpx;
+  line-height: 80rpx;
+  text-align: center;
+  background: linear-gradient(135deg, #1989fa 0%, #3f9eff 100%);
+  color: #fff;
+  font-size: 30rpx;
   font-weight: 500;
-  padding: 8rpx 20rpx;
-  border: 2rpx solid #07c160;
-  border-radius: 30rpx;
+  border-radius: 40rpx;
+  box-shadow: 0 6rpx 24rpx rgba(25, 137, 250, 0.3);
+  border: none;
+  padding: 0;
+}
+
+.filter-btn:active {
+  opacity: 0.9;
+}
+
+/* ========== 收藏按钮 ========== */
+.fav-btn,
+.fav-btn-active {
+  height: 80rpx;
+  line-height: 80rpx;
+  text-align: center;
+  font-size: 26rpx;
+  border-radius: 40rpx;
+  flex-shrink: 0;
+  padding: 0 24rpx;
+  transition: all 0.15s;
+}
+
+.fav-btn {
+  background: #fff;
+  border: 2rpx solid #ff9800;
+  color: #ff9800;
+}
+
+.fav-btn-active {
+  background: linear-gradient(135deg, #ff9800 0%, #ffb74d 100%);
+  border: 2rpx solid #ff9800;
+  color: #fff;
+}
+
+.fav-btn:active,
+.fav-btn-active:active {
+  opacity: 0.8;
+  transform: scale(0.95);
+}
+
+/* ========== 座位图 ========== */
+.map-section {
+  padding: 0;
+  overflow: hidden;
+}
+
+.map-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 24rpx 12rpx;
+}
+
+.map-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1a1a2e;
+}
+
+.map-legend {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  font-size: 22rpx;
+  color: #999;
+}
+
+.legend-dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 6rpx;
+}
+
+.dot-free {
+  background: #07c160;
+}
+
+.dot-occ {
+  background: #e0e0e0;
+}
+
+/* 房间容器 */
+.map-room {
+  background: #fafbfc;
+  border-radius: 20rpx;
+  border: 2rpx solid #e8e8e8;
+  overflow: hidden;
+  margin: 0 24rpx 24rpx;
+}
+
+/* 上下墙壁 */
+.room-wall {
+  display: flex;
+  align-items: center;
+  padding: 16rpx 24rpx;
+}
+
+.room-wall-top {
+  background: linear-gradient(180deg, #e8f4fd 0%, transparent 100%);
+  padding-bottom: 12rpx;
+}
+
+.room-wall-bottom {
+  background: linear-gradient(0deg, #f5f0eb 0%, transparent 100%);
+  padding-top: 12rpx;
+}
+
+.wall-line {
+  flex: 1;
+  height: 4rpx;
+  background: #d0d0d0;
+  border-radius: 2rpx;
+}
+
+.wall-window {
+  font-size: 24rpx;
+  color: #7ab8e0;
+  margin: 0 20rpx;
   white-space: nowrap;
 }
-.header-link:active {
-  background: #e8f8ee;
+
+.wall-door {
+  font-size: 24rpx;
+  color: #b8956a;
+  margin: 0 20rpx;
+  white-space: nowrap;
+}
+
+/* 座位主体区域 */
+.room-body {
+  display: flex;
+  align-items: stretch;
+  padding: 20rpx 0;
+}
+
+.wall-side {
+  width: 12rpx;
+  margin: 0 16rpx;
+  border-radius: 6rpx;
+  flex-shrink: 0;
+}
+
+.wall-left {
+  background: linear-gradient(180deg, #d0d0d0, #e0e0e0);
+}
+
+.wall-right {
+  background: linear-gradient(180deg, #e0e0e0, #d0d0d0);
+}
+
+.room-grid {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  padding: 8rpx 16rpx;
+  justify-content: center;
+}
+
+.room-seat {
+  width: calc(33.33% - 11rpx);
+  max-width: 180rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6rpx;
+}
+
+.seat-block {
+  width: 100%;
+  aspect-ratio: 1.2;
+  border-radius: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.seat-free .seat-block {
+  background: linear-gradient(145deg, #07c160, #06ad56);
+  box-shadow: 0 4rpx 12rpx rgba(7, 193, 96, 0.3);
+}
+
+.seat-occ .seat-block {
+  background: #f0f0f0;
+  border: 2rpx solid #e0e0e0;
+}
+
+/* 选中态：蓝底 + 放大 + 蓝阴影 */
+.seat-picked .seat-block {
+  background: linear-gradient(145deg, #1677ff, #0958d9) !important;
+  box-shadow: 0 6rpx 20rpx rgba(22, 119, 255, 0.45) !important;
+  transform: scale(1.1);
+}
+
+.seat-picked .seat-block-num {
+  color: #fff !important;
+}
+
+.seat-picked .seat-block-status {
+  color: #1677ff !important;
+  font-weight: 600 !important;
+}
+
+.seat-free:active .seat-block {
+  transform: scale(0.92);
+  box-shadow: 0 2rpx 6rpx rgba(7, 193, 96, 0.2);
+}
+
+.seat-block-num {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #fff;
+}
+
+.seat-occ .seat-block-num {
+  color: #bbb;
+}
+
+.seat-block-status {
+  font-size: 20rpx;
+  color: #999;
+}
+
+.seat-free .seat-block-status {
+  color: #07c160;
+}
+
+.seat-occ .seat-block-status {
+  color: #ccc;
+}
+
+.map-lecture-hint {
+  text-align: center;
+  padding: 16rpx 0 20rpx;
+  font-size: 24rpx;
+  color: #bbb;
+  border-top: 2rpx solid #f0f0f0;
+  margin: 0 24rpx;
+}
+
+/* ========== 空状态（.empty-state/.empty-icon/.empty-text 由 app.wxss 提供）========== */
+.empty-hint {
+  font-size: 26rpx;
+  color: #ccc;
+  margin-top: 10rpx;
 }

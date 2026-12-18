@@ -40,3 +40,6 @@ Thumbs.db
 # 项目特定
 project.private.config.json
 miniprogram_npm/
+
+# 大型本地工具（22MB，不入库）
+diagrams/plantuml.jar

@@ -1,0 +1,38 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FAF7F3
+skinparam defaultFontName SimHei
+skinparam defaultFontSize 14
+skinparam packageBackgroundColor #F0F4F8
+skinparam packageBorderColor #555
+skinparam arrowColor #555
+skinparam actorBackgroundColor #E8F8EE
+skinparam actorBorderColor #07C160
+skinparam rectangleBorderColor #555
+
+title 图 2-1 系统应用模式
+
+actor "用户\n(学生/教师)" as user
+actor "管理员" as admin
+
+rectangle "微信客户端" as wx #FFFFFF {
+  rectangle "小程序前端\n(MINA框架)" as frontend #F0FFF4
+}
+
+cloud "CloudBase 云开发" as cloud #F5F5F5 {
+  rectangle "云函数\n(Node.js)" as funcs #E3F2FD
+  database "云数据库\n(文档型NoSQL)" as db #E3F2FD
+}
+
+rectangle "定时触发器" as cron #FFF3E0 {
+  rectangle "0点·日期轮转" as daily
+  rectangle "每5分·过期检查" as expire
+}
+
+user --> frontend : 使用小程序
+frontend --> funcs : wx.cloud.callFunction
+funcs --> db : 读写数据
+cron --> funcs : 定时触发
+admin --> funcs : 控制台调用
+
+@enduml

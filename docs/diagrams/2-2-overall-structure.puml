@@ -1,0 +1,53 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FAF7F3
+skinparam defaultFontName SimHei
+skinparam defaultFontSize 13
+skinparam packageBackgroundColor #F0F4F8
+skinparam packageBorderColor #555
+skinparam rectangleBorderColor #555
+skinparam arrowColor #555
+skinparam databaseBorderColor #555
+
+title 图 2-2 系统总体结构
+
+package "图书馆座位预约系统" as sys #E8F8EE {
+
+  package "用户端功能" as user #FFFFFF {
+    [日期与讲次选择] as sel
+    [座位查询与筛选] as search
+    [可视化座位地图] as map
+    [预约确认] as occupy
+    [取消预约] as cancel
+    [我的预约] as my
+  }
+
+  package "云端定时任务" as tasks #FFF3E0 {
+    [每日日期轮转\ndailySeatProgress] as dsp
+    [预约自动过期\nexpireReservations] as er
+  }
+
+  package "数据维护" as maintain #F3E8FF {
+    [座位初始化\ninitSeats] as init
+    [矩阵修复\nfixSeatMatrix] as fix
+  }
+
+  database "云数据库" as db #E3F2FD {
+    frame Seats
+    frame Reservations
+    frame Users
+  }
+}
+
+sel --> search
+search --> map : 选取区域
+map --> occupy : 点击座位
+my --> cancel : 取消
+
+occupy --> db : 事务写入
+cancel --> db : 事务恢复
+dsp --> db : 矩阵轮转+过期
+er --> db : 过期释放
+init --> db : 批量写入
+
+@enduml
