@@ -1,649 +1,142 @@
-# 云函数API定义
+# 云函数 API 定义
 
-## 概述
-
-本文档定义了借教室模块的所有关键云函数接口。这些函数提供了核心的业务逻辑：
-- 查询可用教室
-- 提交/审核/取消申请
-- 管理员操作
-- 定时任务
+> 本文档为**现行版本**（2026-12-18 清理后，共 **51** 个云函数）。
+> 清理前的旧版本文档引用了已删除的 `getClassroomApplications`、`addToBlacklist`、`weeklyProgressTask` 等函数，已失效，现全部重写。
 
 ---
 
-## 1. 查询类云函数
+## 0. 公共约定
 
-### 1.1 searchAvailableClassrooms - 查询可用教室
+### 0.1 响应格式
 
-**功能**：根据日期、讲次、容量等条件查询可用教室
+所有业务云函数统一返回：
 
-**调用方式**：
-```javascript
-// 小程序端调用
-wx.cloud.callFunction({
-  name: 'searchAvailableClassrooms',
-  data: {
-    rentDate: '2026-04-29',      // 租赁日期 YYYY-MM-DD
-    rentWeek: 'this',            // this 或 next
-    rentDayOfWeek: 1,            // 0-4 (周一-周五)
-    rentLectures: [2, 3, 4],     // 讲次索引数组
-    minCapacity: 50,             // 最小容量
-    expectedAttendeeCount: 45    // 可选：期望人数，用于容量贴合度排序；缺省则退化为容量升序
-  }
-})
+```json
+{ "code": 0, "message": "success", "data": { ... } }
 ```
 
-**排序规则（F5 可用教室智能排序）**：
+| code | 含义 |
+|---:|---|
+| 0 | 成功 |
+| 400 | 参数缺失 / 校验失败 |
+| 401 | 未获取到微信身份 |
+| 403 | 无权限 / 黑名单 / 超出可预约范围 |
+| 404 | 资源不存在 |
+| 409 | 冲突（时段被占、学号已绑定、并发写冲突） |
+| 500 | 服务端错误 |
 
-1. `|containNumber - expectedAttendeeCount|` 升序（容量最贴合优先；未传 `expectedAttendeeCount` 时退化为容量升序，即较小教室优先）；
-2. 收藏优先（`Users.favoriteClassrooms`，身份取自 `cloud.getWXContext().OPENID`）；
-3. 历史使用过优先（该用户在 `Applications` 中提交过的教室，取最近 50 条）；
-4. `_id` 升序兜底，保证同分项顺序稳定。
+前端 `utils/request.js` 对 `code !== 0` 统一弹提示；`code === 401` 会清登录态并跳登录页。
 
-排序在服务端完成，且「先排序后截断」（最多返回 200 间）；收藏/历史各只查一次（无 N+1），任一读取失败只记日志、不影响主流程。
+### 0.2 鉴权
 
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: '找到 12 间可用教室',
-  sortedBy: '容量最贴合 → 收藏优先 → 历史使用优先 → _id 兜底',  // 顶层字段，说明本次权重
-  data: [
-    {
-      _id: 'classroom_001',
-      classroomID: 'x1337',
-      buildingBelong: '一号教学楼',
-      containNumber: 90,
-      description: '多媒体教室，配备投影仪',
-      availability: [0, 0, 0],  // 对应讲次的状态
-      _sortReason: '你收藏过'    // '容量最贴合' | '你收藏过' | '曾申请过' | ''
-    },
-    // ... 更多教室
-  ]
-}
-```
+- **学生端**：身份一律取自 `cloud.getWXContext().OPENID`，不信任客户端传入的 openid。
+- **管理端**：`requireAdmin(db, currentUserID)` —— 先按真实 openid 查 `identity: 'admin'`；兼容模式下回退到客户端 `currentUserID`（`manager-login` 登录取的 `userID`）；设置环境变量 `REQUIRE_REAL_OPENID=true` 后只认真实 openid。
+- **运维工具**：管理员 + 环境变量 `ALLOW_TEST_TOOLS=true`。
+- 云开发控制台直接测试云函数时没有微信上下文，需显式传 `currentUserID`。
 
-> 注意：小程序端 `utils/request.js` 只向页面透出 `result.data`，因此页面拿不到顶层 `sortedBy`（页面侧的排序依据用每项的 `_sortReason`）；`sortedBy` 主要用于控制台/调试排查。
+### 0.3 分页
 
-**云函数实现**：详见 [searchAvailableClassrooms.js](#)
+统一用 `page`（1 起）/ `pageSize`（上限 50），返回 `{ data: [...], total, page, pageSize, hasMore }`。
+
+### 0.4 共享模块
+
+`_shared/` 是唯一真源，每个云函数目录持有其所需模块的副本（`node scripts/sync-shared.js` 同步）。
+`date.js`（北京时间）、`auth.js`、`guard.js`、`course.js`、`subscribe.js`、`response.js`、`constants.js`（含 13 节时刻表）。
 
 ---
 
-### 1.2 getUserApplications - 查询用户申请列表
+## 1. 学生端
 
-**功能**：获取用户的所有申请记录，支持按状态筛选
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'getUserApplications',
-  data: {
-    userID: '2023112593',   // 用户ID
-    status: -1              // -1=全部, 0=待审核, 1=已批准, 2=已拒绝, 3=已取消, 4=已完成
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: 'success',
-  data: [
-    {
-      _id: 'app_20260424001',
-      classroomApplied: 'classroom_001',
-      classroomID: 'x1337',           // 冗余字段便于显示
-      rentalDetail: '软件3班班会',
-      rentDate: '2026-04-29',
-      rentDayOfWeek: 1,
-      rentLectures: [0, 1, 2],
-      rentalStatus: 1,                // 0=待审核, 1=已批准...
-      expectedAttendeeCount: 35,
-      actualAttendeeCount: null,
-      appliedAt: 1713897600000,
-      approvedAt: 1713897600100,
-      updatedAt: 1713897600100
-    },
-    // ... 更多申请
-  ]
-}
-```
+| 函数 | 说明 |
+|---|---|
+| `wechatLogin` | 微信登录（唯一入口），用 `code` 换 openid，返回用户信息 |
+| `bindStudentId` | 绑定学号/工号，认领 `openid` 为空的预置档案（已被绑定则 409） |
+| `getUserInfo` | 获取当前用户信息 |
+| `updateUserInfo` | 更新用户信息（字段白名单，不能改 `identity`） |
+| `getUserStats` | 用户申请统计 |
+| `getUserApplications` | 我的申请（分页 + 状态筛选） |
+| `getApplicationDetail` | 申请详情 + 替代教室推荐 |
+| `submitApplication` | 提交租赁申请（日期/周次/星期/讲次连续性/容量 80% 校验） |
+| `cancelApplication` | 取消申请（事务，恢复教室占用） |
+| `checkIn` | 教室签到（`manual` / `qrcode` / `geo`） |
+| `searchAvailableClassrooms` | 查询可用教室（容量贴合 → 收藏 → 历史 → `_id` 排序） |
+| `getAllClassrooms` | 全部教室列表 |
+| `getClassroomDetail` | 教室详情 |
+| `getClassroomStatus` | 教室周状态矩阵（5×13，0 空闲 / 1 有课 / 2 已租） |
+| `getClassroomSchedule` | 教室课表 |
+| `getUserSchedule` | 用户课表 |
+| `toggleFavoriteClassroom` | 收藏 / 取消收藏教室 |
+| `searchAvailableSeats` | 查询可用座位 |
+| `getAreaSeats` | 某层座位列表 |
+| `occupySeat` | 预约座位（事务；要求已绑定学号、未拉黑） |
+| `cancelReservation` | 取消座位预约（已开始不可取消） |
+| `getUserReservations` | 我的座位预约 |
+| `getUserNotifications` | 通知列表（分页，兼容历史 `targetUsers` 数组） |
+| `getUnreadNotificationCount` | 未读通知数 |
+| `markNotificationRead` | 标记单条已读 |
+| `markAllNotificationsRead` | 全部标记已读 |
 
 ---
 
-### 1.3 getClassroomApplications - 查询教室的申请列表（管理员）
+## 2. 管理端
 
-**功能**：获取某个教室的所有申请，用于审批
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'getClassroomApplications',
-  data: {
-    classroomID: 'x1337',
-    status: 0,              // 0=待审核, -1=全部
-    startDate: '2026-04-20',
-    endDate: '2026-05-31'
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: 'success',
-  data: [
-    {
-      _id: 'app_20260424001',
-      classroomApplied: 'classroom_001',
-      proposerID: '2023112593',
-      proposerName: '王凯',
-      rentalDetail: '软件3班班会',
-      rentalDescription: '讨论大作业进度',
-      rentDate: '2026-04-29',
-      rentLectures: [0, 1, 2],
-      expectedAttendeeCount: 35,
-      rentalStatus: 0,
-      appliedAt: 1713897600000,
-      updatedAt: 1713897600000
-    }
-  ]
-}
-```
+| 函数 | 说明 |
+|---|---|
+| `getPendingApplications` | 待审核列表 |
+| `getReviewedApplications` | 已审核列表（默认全部；传 `onlyMine: true` 只看自己审批的） |
+| `approveApplication` | 批准（事务占据教室；支持替代教室；时段冲突可转候补） |
+| `rejectApplication` | 拒绝（需原因） |
+| `revokeReview` | 撤回审核（通过后 2 小时内；释放占用前检查他人占用） |
+| `getAllUsers` | 用户列表（分页，支持关键词搜索，不返回 openid） |
+| `setUserBlacklist` | 设置 / 解除黑名单（管理员专享） |
+| `getAdminStats` | 仪表盘统计 |
+| `getAppTrends` | 近 30 天申请趋势 |
+| `getHeatmapData` | 教室占用热力图 |
+| `getUserByID` | 按 `userID` 查用户（管理员登录用） |
+| `importClassrooms` | 批量导入教室 |
+| `importCourses` | 批量导入课表（重算受影响教室矩阵） |
+| `importSeats` | 批量导入座位 |
+| `initTestClassrooms` | 初始化测试教室（管理端「数据管理」） |
+| `initTestData` | 初始化测试用户与申请 |
+| `initSeats` | 初始化 180 个测试座位 |
+| `dataStats` | 数据概况与校验 |
 
 ---
 
-### 1.4 getClassroomStatus - 查询教室周计划
+## 3. 定时任务
 
-**功能**：获取教室本周和下周的完整状态矩阵
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'getClassroomStatus',
-  data: {
-    classroomID: 'x1337',
-    week: 'this'  // this 或 next
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: 'success',
-  data: {
-    classroomID: 'x1337',
-    buildingBelong: '一号教学楼',
-    containNumber: 90,
-    thisWeekStatusMatrix: [
-      [0, 0, 1, 1, 1, 0, 0, 0, 0, 2, 0, 0, 0],  // 周一
-      [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],  // 周二
-      // ... 周三-周五
-    ],
-    nextWeekStatusMatrix: [
-      // ...
-    ]
-  }
-}
-```
+| 函数 | 触发器 | 作用 |
+|---|---|---|
+| `dailyReset` | 每天 01:00 | 周轮转；过期申请流转（已完成 / 爽约）；爽约累计 3 次自动拉黑 |
+| `dailySeatProgress` | 每天 00:00 | 座位矩阵日推 |
+| `expireReservations` | 每 5 分钟 | 回收过期座位预约 |
+| `processReviewNotifications` | 每 5 分钟 | 审核通过 2 小时后的撤回窗口关闭 |
 
 ---
 
-## 2. 申请管理云函数
+## 4. 内部与压测
 
-### 2.1 submitApplication - 提交租赁申请
-
-**功能**：用户提交新的教室租赁申请
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'submitApplication',
-  data: {
-    classroomID: 'x1337',
-    rentDate: '2026-04-29',
-    rentWeek: 'this',
-    rentDayOfWeek: 1,
-    rentLectures: [0, 1, 2],
-    rentalDetail: '软件3班班会',
-    rentalDescription: '讨论大作业进度',
-    expectedAttendeeCount: 35
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: '申请提交成功，等待审核',
-  data: {
-    applicationID: 'app_20260424001',
-    status: 0,
-    appliedAt: 1713897600000
-  }
-}
-```
-
-**错误情况**：
-- `400`：教室已被占用（冲突的讲次）
-- `401`：用户被黑名单限制
-- `403`：超出预约时间范围
-- `500`：服务器错误
+| 函数 | 说明 |
+|---|---|
+| `promoteWaitlist` | 候补晋升（由 `cancelApplication` / `revokeReview` 内部调用） |
+| `bulkSeed` | 压测数据批量导入：`status` / `clean` / `trial` / `run` / `verify`，需 `ALLOW_TEST_TOOLS` 或 `confirm: 'SEED'` |
+| `loadTest` | 云端只读并发压测（9 个场景），需 `ALLOW_TEST_TOOLS` 或 `confirm: 'LOAD'` |
 
 ---
 
-### 2.2 approveApplication - 批准申请（管理员）
+## 5. 已删除的函数（收尾清理）
 
-**功能**：管理员批准教室租赁申请，更新教室状态
+以下函数已无调用入口，于 2026-12-18 删除，文档中旧描述同步作废：
 
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'approveApplication',
-  data: {
-    applicationID: 'app_20260424001',
-    approverID: 'admin001'
-  }
-})
-```
+`batchCreateApps`、`batchImport`、`initUsers`、`resetDay`、`clearSeats`、`cleanupClassrooms`、`fixSeatMatrix`、`syncCourseMatrices`、`clearTestData`、`manageNoShow`
 
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: '申请已批准',
-  data: {
-    applicationID: 'app_20260424001',
-    status: 1,
-    approvedAt: 1713897600100,
-    classroomUpdated: true,
-    affectedLectures: [0, 1, 2]
-  }
-}
-```
-
-**操作流程**：
-1. 获取申请详情
-2. 检查教室对应讲次是否仍然可用
-3. 更新应用状态为已批准(1)
-4. 更新教室矩阵（设置对应讲次为2）
-5. 记录审批日志
+> 造数/重置能力由 `bulkSeed`（`clean` / `run` / `trial`）替代；管理端「数据管理」页仍使用 `initTestClassrooms`、`initTestData`、`initSeats`、`dataStats`、`importClassrooms`、`importCourses`。
 
 ---
 
-### 2.3 rejectApplication - 拒绝申请（管理员）
-
-**功能**：管理员拒绝教室租赁申请
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'rejectApplication',
-  data: {
-    applicationID: 'app_20260424001',
-    rejectReason: '该时段已被占用',
-    rejecterID: 'admin001'
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: '申请已拒绝',
-  data: {
-    applicationID: 'app_20260424001',
-    status: 2,
-    rejectionReason: '该时段已被占用',
-    updatedAt: 1713897600100
-  }
-}
-```
-
----
-
-### 2.4 cancelApplication - 用户取消申请
-
-**功能**：用户取消已提交的申请（待审核或已批准），恢复教室状态
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'cancelApplication',
-  data: {
-    applicationID: 'app_20260424001',
-    cancelReason: '活动取消'  // 可选
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: '申请已取消',
-  data: {
-    applicationID: 'app_20260424001',
-    status: 3,
-    classroomRestored: true,  // 是否恢复了教室状态
-    updatedAt: 1713897600100
-  }
-}
-```
-
-**限制条件**：
-- 仅当状态为 0(待审核) 或 1(已批准) 时可取消
-- 若已批准，需要恢复教室状态（对应讲次从2变为0）
-
----
-
-## 3. 管理员操作云函数
-
-### 3.1 getUserInfo - 获取用户信息
-
-**功能**：查看用户详细信息和黑名单状态
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'getUserInfo',
-  data: {
-    userID: '2023112593'
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: 'success',
-  data: {
-    _id: 'user_xxx',
-    userID: '2023112593',
-    userName: '王凯',
-    identity: 'student',
-    department: '软件学院',
-    phone: '13800138000',
-    isBlacklisted: false,
-    totalRentals: 5,
-    createdAt: 1713897600000,
-    updatedAt: 1713897600000
-  }
-}
-```
-
----
-
-### 3.2 addToBlacklist - 将用户加入黑名单（管理员）
-
-**功能**：限制用户后续的教室租赁
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'addToBlacklist',
-  data: {
-    userID: '2023112593',
-    reason: '多次违规占用教室',
-    adminID: 'admin001'
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: '用户已加入黑名单',
-  data: {
-    userID: '2023112593',
-    isBlacklisted: true,
-    updatedAt: 1713897600100
-  }
-}
-```
-
----
-
-### 3.3 removeFromBlacklist - 从黑名单移除（管理员）
-
-**功能**：恢复用户的租赁权限
-
-**调用方式**：
-```javascript
-wx.cloud.callFunction({
-  name: 'removeFromBlacklist',
-  data: {
-    userID: '2023112593',
-    adminID: 'admin001'
-  }
-})
-```
-
-**返回数据**：
-```javascript
-{
-  code: 0,
-  message: '用户已从黑名单移除',
-  data: {
-    userID: '2023112593',
-    isBlacklisted: false,
-    updatedAt: 1713897600100
-  }
-}
-```
-
----
-
-## 4. 定时任务云函数（需要云函数配置）
-
-### 4.1 weeklyProgressTask - 每周六凌晨推进时间
-
-**触发时间**：每周六 00:00:00
-
-**功能**：
-1. 将所有教室的 `nextWeekStatusMatrix` → `thisWeekStatusMatrix`
-2. 初始化新的 `nextWeekStatusMatrix`（全0）
-3. 从Courses表同步新一周的课表到 `thisWeekStatusMatrix`
-
-**实现流程**：
-```javascript
-exports.main = async (event, context) => {
-  const db = cloud.database()
-  
-  // 1. 获取所有教室
-  const classrooms = await db.collection('Classrooms').get()
-  
-  // 2. 更新所有教室的状态矩阵
-  for (let classroom of classrooms.data) {
-    // 推进矩阵
-    const newNextWeek = [[0]*13]*5  // 全0矩阵
-    
-    await db.collection('Classrooms')
-      .doc(classroom._id)
-      .update({
-        data: {
-          thisWeekStatusMatrix: classroom.nextWeekStatusMatrix,
-          nextWeekStatusMatrix: newNextWeek,
-          updatedAt: Date.now()
-        }
-      })
-  }
-  
-  // 3. 从课表同步下周的课程到新的thisWeekStatusMatrix
-  // ...
-  
-  return { code: 0, message: 'weekly progress success' }
-}
-```
-
----
-
-### 4.2 lectureCompletionTask - 讲次结束后标记申请完成
-
-**触发时间**：每个讲次结束后 5 分钟
-
-**功能**：
-1. 查找该讲次的所有已批准申请
-2. 更新申请状态为 4(已完成)
-3. 可选：发送通知给用户
-
-**参数**：
-```javascript
-{
-  lectureNo: 1,    // 讲次号
-  dayOfWeek: 0     // 周几
-}
-```
-
----
-
-## 5. 错误码定义
-
-| 错误码 | 含义 | 说明 |
-|--------|------|------|
-| 0 | 成功 | 操作成功 |
-| 400 | 请求错误 | 参数缺失或格式错误 |
-| 401 | 未授权 | 用户无权限或被限制 |
-| 402 | 黑名单 | 用户在黑名单中 |
-| 403 | 禁止 | 超出预约时间范围 |
-| 404 | 未找到 | 资源不存在 |
-| 409 | 冲突 | 教室已被占用或时间冲突 |
-| 500 | 服务器错误 | 数据库操作失败 |
-| 502 | 并发冲突 | 检测到并发修改 |
-
----
-
-## 6. 数据校验规则
-
-### 6.1 提交申请时的校验
-
-```javascript
-// 必须验证以下条件：
-1. 用户存在且未被黑名单
-2. 教室存在
-3. 租赁日期有效（本周 + 下周）
-4. 讲次有效（0-12）
-5. 对应讲次状态均为0（空闲）
-6. 期望参与人数 > 0 且 <= 教室容量的80%
-7. 用户在该讲次内没有其他冲突的申请
-```
-
-### 6.2 批准申请时的校验
-
-```javascript
-// 必须验证以下条件：
-1. 申请存在且状态为0（待审核）
-2. 教室存在
-3. 对应讲次仍然可用（状态为0，防止并发修改）
-4. 批准人是管理员
-```
-
----
-
-## 7. 使用示例
-
-### 示例1：学生查询并申请教室
-
-```javascript
-// 步骤1：查询可用教室
-const searchResult = await wx.cloud.callFunction({
-  name: 'searchAvailableClassrooms',
-  data: {
-    rentDate: '2026-04-29',
-    rentWeek: 'this',
-    rentDayOfWeek: 1,
-    rentLectures: [2, 3, 4],
-    minCapacity: 50
-  }
-})
-
-// 步骤2：显示结果并让用户选择
-// ...
-
-// 步骤3：提交申请
-const applyResult = await wx.cloud.callFunction({
-  name: 'submitApplication',
-  data: {
-    classroomID: 'x1337',
-    rentDate: '2026-04-29',
-    rentWeek: 'this',
-    rentDayOfWeek: 1,
-    rentLectures: [2, 3, 4],
-    rentalDetail: '班级活动',
-    expectedAttendeeCount: 40
-  }
-})
-
-console.log('申请ID:', applyResult.data.applicationID)
-```
-
-### 示例2：管理员审批申请
-
-```javascript
-// 获取待审批列表
-const pendingApps = await wx.cloud.callFunction({
-  name: 'getClassroomApplications',
-  data: {
-    classroomID: 'x1337',
-    status: 0
-  }
-})
-
-// 批准第一个申请
-const approveResult = await wx.cloud.callFunction({
-  name: 'approveApplication',
-  data: {
-    applicationID: pendingApps.data[0]._id,
-    approverID: 'admin001'
-  }
-})
-
-console.log('批准完成:', approveResult.message)
-```
-
----
-
-## 8. 性能优化建议
-
-1. **添加数据库索引**：
-   - `Applications` 表：`classroomApplied + rentalStatus`
-   - `Applications` 表：`proposerID + rentalStatus`
-   - `Classrooms` 表：`buildingBelong + containNumber`
-
-2. **缓存策略**：
-   - 缓存讲次定义（Lectures表）
-   - 缓存教室基础信息（不包含动态矩阵）
-
-3. **批量操作**：
-   - 使用批量更新API更新多个教室矩阵
-
-4. **异步处理**：
-   - 定时任务异步执行
-   - 通知发送异步执行
-
----
-
-## 9. 安全性建议
-
-1. **权限控制**：
-   - 所有管理员操作需验证身份（admin）
-   - 用户只能操作自己的申请
-
-2. **数据校验**：
-   - 后端严格校验所有输入参数
-   - 防止教室矩阵被非法修改
-
-3. **并发控制**：
-   - 使用版本号实现乐观锁
-   - 批准申请前重新检查讲次状态
-
-4. **日志记录**：
-   - 记录所有管理员操作
-   - 记录教室状态的每次变更
+## 6. 部署注意
+
+1. **超时时间**：云函数超时在云开发控制台配置（`config.json` 的 `timeout` 不生效）。新建函数默认 3 秒，`bulkSeed` / `loadTest` 需手动改为 60 秒；审批这类多步写入建议不低于 20 秒。
+2. **共享模块副本**：每个云函数目录必须包含其所需副本，改动 `_shared/` 后先运行 `node scripts/sync-shared.js` 再上传。
+3. **package.json**：每个函数目录都必须有（声明 `wx-server-sdk`），否则云端报 `Cannot find module 'wx-server-sdk'`。
+4. **删除云函数**：本地删除后需在控制台同步删除，否则云端仍可被调用。
