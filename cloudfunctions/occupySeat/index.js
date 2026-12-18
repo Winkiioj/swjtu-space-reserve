@@ -1,28 +1,73 @@
+/**
+ * occupySeat — 预约座位（并发安全版）
+ *
+ * 并发方案（见实施计划 §5.3）：
+ *   1. **同人互斥锁**（SeatLocks，讲次级、全有或全无）：把"同人重叠判定"从读-判-写
+ *      变成原子操作，解决竞态 C2（同一人并发下重复预约）
+ *   2. **座位数组乐观锁 CAS**（version）：解决竞态 C1（超卖与丢更新）
+ *   3. **补偿**：建账失败则反向释放刚占的槽位，避免"占座成功但无账"
+ *
+ * 平台依据（P0 实测）：V1 CAS 原子性成立；V2 固定 _id 的 add 重复抛错可用作锁
+ *
+ * 修复项：
+ *   BUG-01 本地日期、BUG-02 date 必填、BUG-03 不再依赖事务（原回滚代码是坏的）、
+ *   BUG-16 参数校验、BUG-17 形状与占位逻辑走共享模块
+ *
+ * 依赖：./seatConstants、./seatLogic、./seatDb（部署前执行 sync 脚本）
+ */
+
 const cloud = require('wx-server-sdk')
+
+let S = null
+let L = null
+let D = null
+try {
+  S = require('./seatConstants')
+  L = require('./seatLogic')
+  D = require('./seatDb')
+} catch (err) {
+  console.error('[occupySeat] 共享模块缺失，请先执行 sync-seat-shared')
+}
+
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
-const { todayCN, minutesOfDayCN, dayTypeOfCN, isValidSeatMatrix } = require('./date')
-// 讲次开始时刻表：唯一真源在 _shared/constants.js（不再本地维护副本）
-const { LECTURE_START_MINUTES } = require('./constants')
 
-exports.main = async (event, context) => {
-  const { seatId, lectures, date } = event
-  let { dayType } = event
+const NOT_READY = {
+  code: 500,
+  message: '服务未就绪：缺少 seatConstants/seatLogic/seatDb，请运行 sync-seat-shared 后重新部署',
+  data: null
+}
+
+exports.main = async (event = {}) => {
+  if (!S || !L || !D) return NOT_READY
+
+  const { seatId, dayType, date } = event
+
+  // ===== 入参校验 =====
+  if (!seatId || typeof seatId !== 'string') {
+    return { code: 400, message: '缺少座位标识 seatId', data: null }
+  }
+  if (!L.isValidDayType(dayType)) {
+    return { code: 400, message: "dayType 必须为 'this' 或 'next'", data: null }
+  }
+  const normalized = L.normalizeLectures(event.lectures)
+  if (!normalized.ok) {
+    return { code: 400, message: normalized.error, data: null }
+  }
+  if (!L.isValidDateStr(date)) {
+    return { code: 400, message: 'date 必须为 YYYY-MM-DD 格式', data: null }
+  }
+
+  const lectures = normalized.lectures
+  const field = L.matrixFieldOf(dayType)
 
   try {
-    const wxContext = cloud.getWXContext()
-    const userId = wxContext.OPENID
-
-    // OPENID 为空时必须立刻拒绝：后续 where({ userId: undefined }) 会被 SDK
-    // 从查询条件中剔除，导致「该用户是否已有预约」退化为全表按日期判断，
-    // 从而误报 409，并写入 userId 为空的幽灵预约。
+    const userId = cloud.getWXContext().OPENID
     if (!userId) {
-      return { code: 400, message: '身份获取失败，请重新登录' }
+      return { code: 401, message: '未获取到用户身份', data: null }
     }
 
-    if (!seatId || !Array.isArray(lectures) || lectures.length === 0) {
-      return { code: 400, message: '参数缺失' }
-    }
+    const now = new Date()
 
     // 校验用户状态：黑名单用户与未绑定学号的用户此前都能直接预约
     // （黑名单只在 wechatLogin / submitApplication 生效，绑定只在前端拦截）
@@ -34,152 +79,136 @@ exports.main = async (event, context) => {
       const u = userCheck.data && userCheck.data[0]
       if (u) {
         if (u.isBlacklisted) {
-          return { code: 402, message: '您已被加入黑名单，无法预约座位' }
+          return { code: 402, message: '您已被加入黑名单，无法预约座位', data: null }
         }
         if (!u.userID) {
-          return { code: 403, message: '请先绑定学号后再预约座位' }
+          return { code: 403, message: '请先绑定学号后再预约座位', data: null }
         }
       }
     } catch (e) {
       console.warn('用户状态校验失败，放行:', e.message)
     }
 
-    // 日期与 dayType 均由服务端校验/推导，不信任客户端传入的 dayType
-    // （非法 dayType 此前会静默落到「次日」矩阵，造成矩阵与记录错位）
-    const derivedDayType = dayTypeOfCN(date)
-    if (!derivedDayType) {
-      return { code: 400, message: '仅可预约今天或明天的座位' }
-    }
-    dayType = derivedDayType
-
-    const matrixField = dayType === 'this' ? 'thisDayStatusMatrix' : 'nextDayStatusMatrix'
-
-    // 防止预约已过去的时间段（北京时间）
-    const todayStr = todayCN()
-    if (date === todayStr) {
-      const nowMinutes = minutesOfDayCN()
-      const earliestLecture = Math.min(...lectures)
-      if (earliestLecture >= 0 && earliestLecture < LECTURE_START_MINUTES.length) {
-        if (nowMinutes >= LECTURE_START_MINUTES[earliestLecture]) {
-          return { code: 400, message: '该时段已开始，不可预约' }
-        }
+    // 已开始时段拦截
+    if (date === L.getLocalDateStr(now)) {
+      const earliest = Math.min(...lectures)
+      if (L.isLectureStarted(earliest, now)) {
+        return { code: 400, message: '该时段已开始，不可预约', data: null }
       }
     }
 
-    const transaction = await db.startTransaction()
-
-    // 1. 检查同一用户同一日期是否已有活跃预约（防止同一人多占座位）
-    const existingRes = await transaction.collection('Reservations')
-      .where({
-        userId: userId,
-        date: date,
-        status: 'active'
-      })
-      .get()
-    for (let existing of existingRes.data) {
-      const hasOverlap = lectures.some(lec => existing.lectures.includes(lec))
-      if (hasOverlap) {
-        await transaction.rollback()
-        return {
-          code: 409,
-          message: `您在该时段已有预约（座位 ${existing.seatID}，讲次 ${existing.lectures.map(l => l + 1).join(',')}）`
-        }
+    // ===== 1) 抢同人互斥锁（全有或全无）=====
+    const lock = await D.acquireLocks(db, userId, date, lectures)
+    if (!lock.ok) {
+      return {
+        code: 409,
+        message: `您正在处理另一个包含第${lock.lecture + 1}讲的预约，请稍后重试`,
+        data: null
       }
     }
 
-    // 2. 检查目标座位是否已被占用
-    const seatRes = await transaction.collection('Seats').doc(seatId).get()
-    const seat = seatRes.data
-    if (!seat) {
-      await transaction.rollback()
-      return { code: 404, message: '座位不存在' }
-    }
-    const currentMatrix = seat[matrixField]
-    if (!isValidSeatMatrix(currentMatrix)) {
-      // 矩阵缺字段、长度不足，或形状不对（例如历史脏数据的 5×13 嵌套数组）。
-      // 注意：5×13 的 length 是 5，必须用 isValidSeatMatrix 排除嵌套数组，
-      // 否则 currentMatrix[lec] 取到「行数组」、`!== 0` 恒为真，会把所有
-      // 座位都判为已占用。此处拒绝服务而非静默误判。
-      await transaction.rollback()
-      console.error(`座位 ${seatId} 的 ${matrixField} 形状非法:`, JSON.stringify(currentMatrix))
-      return { code: 500, message: '座位数据异常，请联系管理员' }
-    }
-
-    for (let lec of lectures) {
-      if (currentMatrix[lec] !== 0) {
-        await transaction.rollback()
-        return { code: 409, message: `座位已被占用（讲次 ${lec+1}）` }
-      }
-    }
-
-    // 3. 用户级写点：并发抢「不同座位」时，若没有共享的写入文档，
-    //    两个事务会因写不同 Seats 文档而双双提交，绕过「一人一时段一座」。
-    //    这里在 Users 文档上维护已占讲次，使同一用户的并发预约必然产生写冲突。
-    //    注意：Users.openid 必须已建唯一索引，否则 .where() 可能命中多条。
-    const userRes = await transaction.collection('Users')
-      .where({ openid: userId })
-      .limit(1)
-      .get()
-    const userDoc = userRes.data && userRes.data[0]
-
-    if (userDoc) {
-      const bookings = userDoc.seatBookings || {}
-      const bookedLectures = Array.isArray(bookings[date]) ? bookings[date] : []
-      const overlap = lectures.filter(l => bookedLectures.includes(l))
-      if (overlap.length > 0) {
-        await transaction.rollback()
-        return {
-          code: 409,
-          message: `您在该时段已有预约（讲次 ${overlap.map(l => l + 1).join(',')}）`
-        }
-      }
-      bookings[date] = [...bookedLectures, ...lectures].sort((a, b) => a - b)
-      await transaction.collection('Users').doc(userDoc._id).update({
-        data: { seatBookings: bookings, updatedAt: Date.now() }
-      })
-    } else {
-      // 前面已校验过 Users 记录存在（含黑名单/绑定状态），走到这里说明
-      // 校验被 catch 跳过（集合异常等），记录告警以便排查
-      console.warn(`未找到 openid=${userId} 的 Users 文档，跳过用户级并发锁`)
-    }
-
-    // 4. 更新座位矩阵
-    const newMatrix = [...currentMatrix]
-    for (let lec of lectures) {
-      newMatrix[lec] = 1
-    }
-    await transaction.collection('Seats').doc(seatId).update({
-      data: {
-        [matrixField]: newMatrix,
-        updatedAt: Date.now()
-      }
-    })
-
-    // 5. 创建预约记录
-    const now2 = Date.now()
-    const reservationResult = await transaction.collection('Reservations').add({
-      data: {
+    try {
+      // ===== 2) 同人重叠检查（已被锁串行化，读取结果可靠）=====
+      const existing = await D.getAllDocs(db, 'Reservations', {
         userId,
-        seatId,
-        seatID: seat.seatID,
-        areaBelong: seat.areaBelong,
         date,
-        dayType,
-        lectures,
-        status: 'active',
-        createdAt: now2,
-        updatedAt: now2
+        status: S.RESERVATION_STATUS.ACTIVE
+      })
+      for (const r of existing) {
+        if (L.lecturesOverlap(r.lectures, lectures)) {
+          return {
+            code: 409,
+            message: `您在该时段已有预约（座位 ${r.seatID}，${L.summarizeLectures(r.lectures)}）`,
+            data: null
+          }
+        }
       }
-    })
 
-    await transaction.commit()
-    return {
-      code: 0,
-      message: '预约成功',
-      reservationId: reservationResult._id
+      // ===== 3) 座位数组 CAS 占位 =====
+      const cas = await D.casUpdateSeat(db, seatId, (seat) => {
+        const matrix = seat[field]
+        if (!S.isValidSlotArray(matrix)) {
+          return { ok: false, error: 'SEAT_ARRAY_INVALID' }
+        }
+        const occ = L.occupySlots(matrix, lectures)
+        if (!occ.ok) {
+          return { ok: false, error: occ.error, conflictIndex: occ.conflictIndex }
+        }
+        return { ok: true, data: { [field]: occ.matrix } }
+      })
+
+      if (!cas.ok) {
+        if (cas.reason === 'seat_not_found') {
+          return { code: 404, message: '座位不存在', data: null }
+        }
+        if (cas.reason === 'op_failed' && cas.error === 'SEAT_ARRAY_INVALID') {
+          return { code: 500, message: '座位数据异常，请联系管理员', data: null }
+        }
+        if (cas.reason === 'op_failed') {
+          const lec = Number.isInteger(cas.conflictIndex) ? cas.conflictIndex : null
+          return {
+            code: 409,
+            message: lec === null ? '座位已被占用' : `座位已被占用（第${lec + 1}讲）`,
+            data: null
+          }
+        }
+        // cas_conflict：重试预算耗尽
+        return { code: 409, message: '座位状态已变更，请重试', data: null }
+      }
+
+      const seat = cas.seat
+
+      // ===== 4) 建账；失败则补偿释放 =====
+      let added = null
+      try {
+        added = await db.collection('Reservations').add({
+          data: {
+            userId,
+            seatId,
+            seatID: seat.seatID,
+            areaBelong: seat.areaBelong,
+            date,
+            dayType,
+            lectures,
+            status: S.RESERVATION_STATUS.ACTIVE,
+            dataSource: 'app',
+            createdAt: Date.now(),
+            updatedAt: Date.now()
+          }
+        })
+      } catch (addErr) {
+        console.error('[occupySeat] 建账失败，开始补偿释放座位:', addErr.message)
+        const comp = await D.casUpdateSeat(db, seatId, (s) => {
+          const m = s[field]
+          if (!S.isValidSlotArray(m)) return { ok: false, error: 'SEAT_ARRAY_INVALID' }
+          const rel = L.releaseSlots(m, lectures)
+          if (!rel.ok) return { ok: false, error: rel.error }
+          return { ok: true, data: { [field]: rel.matrix } }
+        })
+        if (!comp.ok) {
+          console.error('[occupySeat] 补偿失败，需 seatRepair 介入:', seatId, comp.reason || comp.error)
+        }
+        return { code: 500, message: '预约失败，请重试', data: { compensated: comp.ok } }
+      }
+
+      return {
+        code: 0,
+        message: '预约成功',
+        data: {
+          reservationId: added && added._id,
+          seatID: seat.seatID,
+          areaBelong: seat.areaBelong,
+          date,
+          dayType,
+          lectures
+        }
+      }
+    } finally {
+      // ===== 5) 释放锁（无论成功失败）=====
+      await D.releaseLocks(db, lock.acquired)
     }
   } catch (err) {
-    console.error(err)
-    return { code: 500, message: '预约失败，请重试' }
+    console.error('occupySeat 错误:', err)
+    return { code: 500, message: '预约失败，请重试', error: err.message }
   }
 }

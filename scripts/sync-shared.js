@@ -57,6 +57,9 @@ const checkOnly = process.argv.includes('--check')
  * @param {string} body
  */
 function withBanner(moduleName, body) {
+  // 跟随正文的换行风格：部分机器/检出（core.autocrlf=true）是 CRLF，
+  // 若文件头写死 LF，会与副本整体 CRLF 产生逐字节不一致，导致 --check 误报。
+  const eol = body.includes('\r\n') ? '\r\n' : '\n'
   const banner = [
     '/* ============================================================================',
     ` * ⚠️ 自动生成文件 — 请勿直接修改`,
@@ -64,7 +67,7 @@ function withBanner(moduleName, body) {
     ` * 同步：node scripts/sync-shared.js`,
     ' * ========================================================================== */',
     ''
-  ].join('\n')
+  ].join(eol)
   return banner + body
 }
 

@@ -1,0 +1,15 @@
+{
+  "name": "seatTestRunner",
+  "version": "1.0.0",
+  "description": "座位模块测试运行器（开发/测试专用，勿部署生产）",
+  "main": "index.js",
+  "scripts": {
+    "test": "node index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "wx-server-sdk": "latest"
+  }
+}

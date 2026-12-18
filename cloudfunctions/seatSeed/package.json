@@ -1,0 +1,9 @@
+{
+  "name": "seatSeed",
+  "version": "1.0.0",
+  "description": "座位测试数据工厂（开发/测试专用，勿部署生产）",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "latest"
+  }
+}

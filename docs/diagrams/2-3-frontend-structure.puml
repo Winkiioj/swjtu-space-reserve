@@ -1,0 +1,45 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FAF7F3
+skinparam defaultFontName SimHei
+skinparam defaultFontSize 13
+skinparam packageBackgroundColor #F0F4F8
+skinparam packageBorderColor #555
+skinparam rectangleBorderColor #555
+skinparam arrowColor #555
+
+title 图 2-3 小程序前端功能结构
+
+package "小程序前端" as fe #E8F8EE {
+
+  package "seat 页面" as page1 #FFFFFF {
+    [日期切换\n(今天/明天)] as d1
+    [讲次选择\n(上午/下午/晚上)] as d2
+    [已过去讲次置灰] as d3
+  }
+
+  package "seat-result 页面" as page2 #FFFFFF {
+    [楼层筛选] as f1
+    [区域筛选] as f2
+    [收藏常用区域] as f3
+    [可视化座位地图] as f4
+    [预约确认弹窗] as f5
+  }
+
+  package "my-reservations" as page3 #FFFFFF {
+    [活跃预约列表] as m1
+    [取消预约操作] as m2
+  }
+
+  package "公共模块" as common #FFF3E0 {
+    [auth.js\n登录鉴权] as auth
+    [api.js\n云函数调用] as api
+    [app.js\n全局配置\n(13讲次时间表)] as app
+  }
+}
+
+page1 --> page2 : navigateTo\ndayType + lectures
+page2 --> api : callFunction
+page3 --> api : callFunction
+
+@enduml

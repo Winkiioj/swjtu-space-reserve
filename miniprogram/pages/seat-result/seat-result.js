@@ -1,4 +1,17 @@
 const auth = require('../../utils/auth')
+const app = getApp()
+
+/**
+ * 解析区域标识（BUG-14）
+ * 规则与云函数 seatLogic.parseAreaBelong 一致：**最后一位是区域字母，前面是楼层数字**
+ * 例：'3C' → { floor:'3', area:'C' }；'10A' → { floor:'10', area:'A' }
+ */
+function parseArea(areaBelong) {
+  if (typeof areaBelong !== 'string') return null
+  const m = /^([1-9]\d*)([A-Za-z])$/.exec(areaBelong.trim())
+  if (!m) return null
+  return { floor: m[1], area: m[2].toUpperCase() }
+}
 
 Page({
   data: {
@@ -26,12 +39,34 @@ Page({
   },
 
   onLoad(options) {
-    const lectures = options.lectures ? options.lectures.split(',').map(Number) : []
+    const config = app.globalData && app.globalData.config
+    const slotCount = (config && config.lectureConfig && config.lectureConfig.total) || 13
+
+    // 参数校验（BUG-14）：非法入参直接拦下——否则空讲次会被当成"全部可用"
+    const rawLectures = options.lectures ? String(options.lectures).split(',') : []
+    const lectures = rawLectures
+      .map(s => Number(s))
+      .filter(n => Number.isInteger(n) && n >= 0 && n < slotCount)
+
+    const dayType = options.dayType === 'next' ? 'next' : (options.dayType === 'this' ? 'this' : '')
+    const dateStr = typeof options.dateStr === 'string' ? options.dateStr : ''
+
+    if (!dayType || lectures.length === 0 || lectures.length !== rawLectures.length) {
+      wx.showModal({
+        title: '参数不完整',
+        content: '请先在「座位」页选择日期与时段后再查询座位。',
+        showCancel: false,
+        complete: () => wx.navigateBack()
+      })
+      return
+    }
+
     this.setData({
-      dayType: options.dayType || 'this',
-      selectedLectures: lectures,
-      dateStr: options.dateStr || ''
+      dayType,
+      selectedLectures: lectures.sort((a, b) => a - b),
+      dateStr
     })
+
     const saved = wx.getStorageSync('favoriteAreas') || []
     this.setData({ favorites: saved })
     this.searchSeats()
@@ -56,16 +91,18 @@ Page({
         const floorsSet = new Set()
         const areaMap = new Map()
         seats.forEach(seat => {
-          const area = seat.areaBelong
-          if (area && area.length >= 2) {
-            const floor = area.charAt(0)
-            const areaLetter = area.charAt(1)
-            floorsSet.add(floor)
-            if (!areaMap.has(floor)) areaMap.set(floor, new Set())
-            areaMap.get(floor).add(areaLetter)
-          }
+          // BUG-14：改用结构化解析，替代 charAt(0)/charAt(1)
+          // （原写法在楼层 ≥ 10 时会把 '10A' 解析成 floor='1'、area='0'）
+          const parsed = parseArea(seat.areaBelong)
+          const floor = parsed
+            ? parsed.floor
+            : (seat.floor !== undefined && seat.floor !== null ? String(seat.floor) : null)
+          if (!floor) return
+          floorsSet.add(floor)
+          if (!areaMap.has(floor)) areaMap.set(floor, new Set())
+          if (parsed) areaMap.get(floor).add(parsed.area)
         })
-        const floors = Array.from(floorsSet).sort()
+        const floors = Array.from(floorsSet).sort((a, b) => Number(a) - Number(b))
         const floorAreas = {}
         floors.forEach(floor => {
           floorAreas[floor] = Array.from(areaMap.get(floor) || []).sort()
@@ -152,11 +189,15 @@ Page({
 
   loadFavorite(e) {
     const fav = e.currentTarget.dataset.fav
-    const floor = fav.value.charAt(0)
-    const area = fav.value.charAt(1)
+    // BUG-14：收藏项形如 { value:'3C', label:'3楼C区' }，改用结构化解析
+    const parsed = parseArea(fav && fav.value)
+    if (!parsed) {
+      wx.showToast({ title: '收藏的区域标识异常，请重新收藏', icon: 'none' })
+      return
+    }
     this.setData({
-      currentFloor: floor,
-      currentArea: area,
+      currentFloor: parsed.floor,
+      currentArea: parsed.area,
       showMap: false,
       mapSeats: []
     })
@@ -198,6 +239,19 @@ Page({
   reserveSeat(e) {
     const seat = e.currentTarget.dataset.seat
     if (!seat || seat.isAvailable === false) return
+
+    // BUG-14：浏览可匿名，但下单前必须已登录（否则云函数拿不到 OPENID）
+    if (!auth.isLoggedIn()) {
+      wx.showModal({
+        title: '请先登录',
+        content: '预约座位需要先登录',
+        confirmText: '去登录',
+        success: r => {
+          if (r.confirm) wx.reLaunch({ url: '/pages/login/index' })
+        }
+      })
+      return
+    }
 
     // 点击选中——高亮当前座位
     this.setData({ selectedSeatId: seat._id })

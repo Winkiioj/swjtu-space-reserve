@@ -50,3 +50,6 @@ testdata-*/
 
 # bulkSeed 的种子数据（由 scripts/build-seed-package.js 生成，不入库）
 cloudfunctions/bulkSeed/data/
+
+# 大型本地工具（22MB，不入库）—— 来自组员 seat-stability-hardening 分支
+diagrams/plantuml.jar

@@ -1,136 +1,146 @@
-const cloud = require('wx-server-sdk')
-cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
-const db = cloud.database()
-const { todayCN, minutesOfDayCN, seatMatrixFieldOfCN, isValidSeatMatrix } = require('./date')
-// 讲次过期阈值（结束 + 签到宽限）：唯一真源在 _shared/constants.js
-const { LECTURE_EXPIRY_MINUTES } = require('./constants')
-
 /**
- * 判断预约是否已过期
- * @returns {boolean}
+ * cancelReservation — 取消座位预约（并发安全版）
+ *
+ * 并发方案：
+ *   1. **状态迁移 CAS**：只有 status 仍为 active 时才能迁为 cancelled，
+ *      解决竞态 C4（取消与过期并发导致状态倒流）
+ *   2. **座位数组 CAS**：释放槽位走乐观锁，解决竞态 C3（释放覆盖他人新占用）
+ *
+ * 修复项：
+ *   BUG-01 本地日期；BUG-03 不再依赖事务；BUG-04 座位缺失时只改状态并标 orphaned；
+ *   BUG-05 已过期分支改为只读判定（失败操作不再产生副作用）；BUG-16/17
+ *
+ * 失败方向的安全性：先迁状态、再释放座位。若释放失败，留下的是
+ * "数组有占用、账本无记录"（orphanOccupancy），可由 seatAudit 检出、seatRepair 修正；
+ * 反之（先释放再迁状态）会出现"座位已放开但预约仍有效"，风险更高。
+ *
+ * 依赖：./seatConstants、./seatLogic、./seatDb（部署前执行 sync 脚本）
  */
-function isReservationExpired(reservation) {
-  // 北京时间日期与分钟数（云函数运行时区为 UTC，不可用 toISOString()/getHours()）
-  const todayStr = todayCN()
 
-  // 过去日期的预约一律视为过期
-  if (reservation.date < todayStr) return true
+const cloud = require('wx-server-sdk')
 
-  // 今天日期的预约，检查讲次时间
-  if (reservation.date === todayStr) {
-    if (!Array.isArray(reservation.lectures) || reservation.lectures.length === 0) return true
-    const maxLecture = Math.max(...reservation.lectures)
-    if (maxLecture < 0 || maxLecture >= LECTURE_EXPIRY_MINUTES.length) return true
-    return minutesOfDayCN() >= LECTURE_EXPIRY_MINUTES[maxLecture]
-  }
-
-  // 未来日期 → 未过期
-  return false
+let S = null
+let L = null
+let D = null
+try {
+  S = require('./seatConstants')
+  L = require('./seatLogic')
+  D = require('./seatDb')
+} catch (err) {
+  console.error('[cancelReservation] 共享模块缺失，请先执行 sync-seat-shared')
 }
 
-exports.main = async (event, context) => {
-  const { reservationId } = event
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
+const db = cloud.database()
 
-  if (!reservationId) {
-    return { code: 400, message: '缺少预约ID' }
+const NOT_READY = {
+  code: 500,
+  message: '服务未就绪：缺少 seatConstants/seatLogic/seatDb，请运行 sync-seat-shared 后重新部署',
+  data: null
+}
+
+exports.main = async (event = {}) => {
+  if (!S || !L || !D) return NOT_READY
+
+  const { reservationId } = event
+  if (!reservationId || typeof reservationId !== 'string') {
+    return { code: 400, message: '缺少预约ID', data: null }
   }
 
   try {
-    const wxContext = cloud.getWXContext()
-    const userId = wxContext.OPENID
-
-    // 获取预约记录
-    const reservationRes = await db.collection('Reservations').doc(reservationId).get()
-    const reservation = reservationRes.data
-
-    if (!reservation) {
-      return { code: 404, message: '预约记录不存在' }
+    const userId = cloud.getWXContext().OPENID
+    if (!userId) {
+      return { code: 401, message: '未获取到用户身份', data: null }
     }
 
-    if (reservation.userId !== userId) {
-      return { code: 403, message: '无权操作此预约' }
+    // ===== 读取预约 =====
+    let reservation = null
+    try {
+      const res = await db.collection('Reservations').doc(reservationId).get()
+      reservation = res && res.data
+    } catch (e) {
+      reservation = null
+    }
+    if (!reservation) return { code: 404, message: '预约记录不存在', data: null }
+    if (reservation.userId !== userId) return { code: 403, message: '无权操作此预约', data: null }
+    if (reservation.status !== S.RESERVATION_STATUS.ACTIVE) {
+      return { code: 400, message: '该预约已取消或已过期', data: null }
     }
 
-    if (reservation.status !== 'active') {
-      return { code: 400, message: '该预约已取消、已过期或已完成' }
-    }
-
-    // 检查预约是否已过期（日期已过 或 讲次时间已过20分钟）
-    if (isReservationExpired(reservation)) {
-      // 直接标记为过期，不允许取消
-      await db.collection('Reservations').doc(reservationId).update({
-        data: { status: 'expired', updatedAt: Date.now() }
-      })
-      return { code: 400, message: '该预约已过期，无法取消' }
-    }
-
-    // 矩阵字段一律由服务端从预约日期推导（今天→thisDay、明天→nextDay），
-    // 绝不使用预约文档里的 dayType —— 该字段由客户端传入，可被构造以清除
-    // 他人其他日期的占用（详见 docs/代码审查与优化方案.md D3/E6）
-    const matrixField = seatMatrixFieldOfCN(reservation.date)
-
-    const transaction = await db.startTransaction()
-
-    // 更新预约状态为已取消
-    await transaction.collection('Reservations').doc(reservationId).update({
-      data: {
-        status: 'cancelled',
-        updatedAt: Date.now()
+    // ===== 已过期：只读判定，不写库（BUG-05）=====
+    if (L.isReservationEnded(reservation.date, reservation.lectures, new Date())) {
+      return {
+        code: 400,
+        message: '该预约已过期，无法取消（过期状态由系统定时任务统一处理）',
+        data: null
       }
+    }
+
+    const field = L.matrixFieldOf(reservation.dayType)
+    if (!field) {
+      return { code: 400, message: `预约的 dayType 非法：${reservation.dayType}`, data: null }
+    }
+
+    // ===== 1) 状态迁移 CAS =====
+    const cancelReason = typeof event.cancelReason === 'string' ? event.cancelReason : ''
+    const st = await D.casReservationStatus(
+      db, reservationId,
+      S.RESERVATION_STATUS.ACTIVE,
+      S.RESERVATION_STATUS.CANCELLED,
+      { cancelReason }
+    )
+    if (!st.ok) {
+      return { code: 409, message: '预约状态已变更，请刷新后重试', data: null }
+    }
+
+    // ===== 2) 释放座位 =====
+    let seat = null
+    try {
+      const res = await db.collection('Seats').doc(reservation.seatId).get()
+      seat = res && res.data
+    } catch (e) {
+      seat = null
+    }
+
+    if (!seat) {
+      try {
+        await db.collection('Reservations').doc(reservationId).update({
+          data: { orphaned: true, cancelReason: 'seat_missing', updatedAt: Date.now() }
+        })
+      } catch (e) { /* ignore */ }
+      console.warn(`[cancelReservation] 座位 ${reservation.seatId} 不存在，仅更新预约状态`)
+      return {
+        code: 0,
+        message: '取消成功（该座位已不存在，已标记为孤儿预约）',
+        data: { reservationId, seatReleased: false, orphaned: true }
+      }
+    }
+
+    const cas = await D.casUpdateSeat(db, reservation.seatId, (s) => {
+      const matrix = s[field]
+      if (!S.isValidSlotArray(matrix)) return { ok: false, error: 'SEAT_ARRAY_INVALID' }
+      const rel = L.releaseSlots(matrix, reservation.lectures)
+      if (!rel.ok) return { ok: false, error: rel.error }
+      return { ok: true, data: { [field]: rel.matrix } }
     })
 
-    // 恢复座位矩阵（将预约的讲次置为 0）
-    // matrixField 为 null 表示预约日期既非今天也非明天（矩阵已轮转），无需恢复
-    if (matrixField) {
-      const seatRes = await transaction.collection('Seats').doc(reservation.seatId).get()
-      if (seatRes.data) {
-        const matrix = seatRes.data[matrixField]
-        if (isValidSeatMatrix(matrix)) {
-          const newMatrix = [...matrix]
-          for (let lec of reservation.lectures) {
-            if (lec >= 0 && lec < newMatrix.length) {
-              newMatrix[lec] = 0
-            }
-          }
-          await transaction.collection('Seats').doc(reservation.seatId).update({
-            data: {
-              [matrixField]: newMatrix,
-              updatedAt: Date.now()
-            }
-          })
-        }
+    if (!cas.ok) {
+      console.error('[cancelReservation] 座位释放失败，需 seatRepair 介入:',
+        reservation.seatId, cas.reason || cas.error)
+      return {
+        code: 0,
+        message: '预约已取消（座位释放待修复）',
+        data: { reservationId, seatReleased: false, releaseFailed: true, reason: cas.reason || cas.error }
       }
     }
 
-    // 释放用户级并发锁（与 occupySeat 写入的 seatBookings 对应）
-    try {
-      const userRes = await transaction.collection('Users')
-        .where({ openid: userId })
-        .limit(1)
-        .get()
-      const userDoc = userRes.data && userRes.data[0]
-      if (userDoc && userDoc.seatBookings && Array.isArray(userDoc.seatBookings[reservation.date])) {
-        const bookings = { ...userDoc.seatBookings }
-        const remaining = bookings[reservation.date]
-          .filter(l => !reservation.lectures.includes(l))
-        if (remaining.length > 0) {
-          bookings[reservation.date] = remaining
-        } else {
-          delete bookings[reservation.date]
-        }
-        await transaction.collection('Users').doc(userDoc._id).update({
-          data: { seatBookings: bookings, updatedAt: Date.now() }
-        })
-      }
-    } catch (e) {
-      // 锁释放失败不应阻断取消；记录以便排查
-      console.warn('释放 seatBookings 失败:', e.message)
+    return {
+      code: 0,
+      message: '取消成功',
+      data: { reservationId, seatReleased: true, orphaned: false }
     }
-
-    await transaction.commit()
-    return { code: 0, message: '取消成功' }
   } catch (err) {
-    console.error(err)
-    return { code: 500, message: '取消失败，请重试' }
+    console.error('cancelReservation 错误:', err)
+    return { code: 500, message: '取消失败，请重试', error: err.message }
   }
 }
