@@ -36,16 +36,29 @@ exports.main = async (event) => {
     const dayOfWeek = application.rentDayOfWeek
     const lectures = application.rentLectures
 
+    // 原实现未加 limit()，云数据库单次查询有上限（默认 20 条），
+    // 教室数超过上限时替代推荐会被静默截断。这里显式放宽到 1000。
     const allRooms = await db.collection('Classrooms')
       .where({ containNumber: _.gte(classroom.containNumber) })
+      .limit(1000)
       .get()
 
     const alternatives = []
     for (let room of allRooms.data) {
       if (room._id === classroom._id) continue
+
+      // 矩阵缺失/形状非法时必须跳过，否则 room[matrixKey][dayOfWeek] 会抛 TypeError。
+      // 注意：历史脏数据里座位曾出现 5×13 嵌套数组，这里一并排除。
+      const matrix = room[matrixKey]
+      if (!Array.isArray(matrix) || matrix.length === 0 || Array.isArray(matrix[0])) {
+        console.warn(`教室 ${room.classroomID} 的 ${matrixKey} 缺失或形状非法，跳过替代推荐`)
+        continue
+      }
+      if (!Array.isArray(matrix[dayOfWeek])) continue
+
       let conflict = false
       for (let lec of lectures) {
-        if (room[matrixKey][dayOfWeek][lec] !== 0) {
+        if (matrix[dayOfWeek][lec] !== 0) {
           conflict = true
           break
         }

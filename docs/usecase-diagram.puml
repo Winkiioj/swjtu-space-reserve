@@ -1,0 +1,47 @@
+@startuml 图书馆座位预约系统用例图
+' ============================================================
+' 图书馆座位预约系统 - 师生用例图
+' ============================================================
+
+skinparam backgroundColor #FEFEFE
+skinparam defaultFontName Microsoft YaHei
+skinparam packageBorderColor #2C3E50
+skinparam packageFontColor #2C3E50
+skinparam usecaseBorderColor #2980B9
+skinparam usecaseBackgroundColor #ECF0F1
+skinparam actorBorderColor #E74C3C
+skinparam actorBackgroundColor #FDEDEC
+
+top to bottom direction
+
+actor "师生" as Student
+
+rectangle "图书馆座位预约系统" as System #F8F9FA {
+
+  usecase "选择日期和讲次" as UC_SelectDate
+  usecase "搜索可用座位" as UC_Search
+  usecase "预约座位" as UC_Reserve
+  usecase "查看区域座位分布" as UC_ViewArea
+  usecase "查看我的预约" as UC_MyReservations
+  usecase "取消预约" as UC_Cancel
+  usecase "收藏座位区域" as UC_Favorite
+
+  ' ── 布局约束：自上而下 ──
+  UC_SelectDate -[hidden]right- UC_MyReservations
+  UC_Search -[hidden]right- UC_ViewArea
+  UC_Reserve -[hidden]right- UC_Favorite
+}
+
+' ── 师生与用例的关联 ──
+Student --> UC_SelectDate
+Student --> UC_Search
+Student --> UC_MyReservations
+Student --> UC_Favorite
+
+' ── 用例之间的关系 ──
+UC_Reserve ..> UC_Search : <<include>>
+UC_Reserve ..> UC_SelectDate : <<include>>
+UC_ViewArea ..> UC_Search : <<include>>
+UC_Cancel ..> UC_MyReservations : <<extend>>
+
+@enduml

@@ -4,7 +4,6 @@
 const app = getApp()
 const auth = require('../../utils/auth')
 const api = require('../../utils/api')
-const storage = require('../../utils/storage')
 
 Page({
   data: {
@@ -59,26 +58,42 @@ Page({
     this.loadStatusMatrix(this.data.classroom._id)
   },
 
-  checkFavorite(classroomId) {
-    const favs = storage.getFavoriteClassrooms()
-    this.setData({ isFavorite: favs.includes(classroomId) })
+  async checkFavorite(classroomId) {
+    if (!auth.isLoggedIn()) {
+      this.setData({ isFavorite: false })
+      return
+    }
+    try {
+      const user = await api.user.getInfo(auth.getUserId())
+      const favs = (user && user.favoriteClassrooms) || []
+      this.setData({ isFavorite: favs.includes(classroomId) })
+    } catch (err) {
+      console.error('获取收藏状态失败:', err)
+      this.setData({ isFavorite: false })
+    }
   },
 
-  onFavorite() {
+  async onFavorite() {
     if (!auth.isLoggedIn()) {
       wx.reLaunch({ url: '/pages/login/index' })
       return
     }
 
     const id = this.data.classroom._id
-    if (this.data.isFavorite) {
-      storage.removeFavoriteClassroom(id)
-      wx.showToast({ title: '已取消', icon: 'none' })
-    } else {
-      storage.addFavoriteClassroom(id)
-      wx.showToast({ title: '已收藏', icon: 'success' })
+    if (!id) {
+      wx.showToast({ title: '教室信息缺失', icon: 'none' })
+      return
     }
-    this.setData({ isFavorite: !this.data.isFavorite })
+
+    try {
+      const result = await api.classroom.toggleFavorite(id)
+      const isFavorite = !!(result && result.isFavorite)
+      this.setData({ isFavorite })
+      wx.showToast({ title: isFavorite ? '已收藏' : '已取消收藏', icon: 'success' })
+    } catch (err) {
+      console.error('收藏操作失败:', err)
+      wx.showToast({ title: err.message || '操作失败', icon: 'none' })
+    }
   },
 
   onApply() {

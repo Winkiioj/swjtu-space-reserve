@@ -8,8 +8,10 @@
 
 const cloud = require('wx-server-sdk')
 
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const { todayCN, minutesOfDayCN } = require('./date')
+const { LECTURE_START_MINUTES } = require('./constants')
 
 /**
  * 获取申请详情
@@ -83,6 +85,42 @@ function restoreMatrixToAvailable(matrix, dayOfWeek, lectures) {
     return newMatrix
 }
 
+// 讲次开始时刻表已收敛到 _shared/constants.js（唯一真源）
+// 注意：第 2/4/5 节曾误写为 08:55 / 10:45 / 11:40，校历为 08:50 / 10:40 / 11:30
+
+/**
+ * 判断已批准的申请是否还允许取消（讲次未开始）
+ * @param {object} application
+ * @returns {{allowed:boolean, reason?:string}}
+ */
+function checkCancelDeadline(application) {
+  const todayStr = todayCN()
+
+  // 过去的日期：不允许取消（此时占用实际已消耗）
+  if (application.rentDate < todayStr) {
+    return { allowed: false, reason: '该申请的日期已过，无法取消' }
+  }
+
+  // 未来的日期：允许取消
+  if (application.rentDate > todayStr) {
+    return { allowed: true }
+  }
+
+  // 今天：比较最早讲次的开始时间
+  const lectures = Array.isArray(application.rentLectures) ? application.rentLectures : []
+  if (lectures.length === 0) {
+    return { allowed: true }
+  }
+  const earliest = Math.min(...lectures)
+  if (earliest < 0 || earliest >= LECTURE_START_MINUTES.length) {
+    return { allowed: true }
+  }
+  if (minutesOfDayCN() >= LECTURE_START_MINUTES[earliest]) {
+    return { allowed: false, reason: '该讲次已开始，无法取消。如需调整请联系管理员' }
+  }
+  return { allowed: true }
+}
+
 exports.main = async (event, context) => {
     try {
         const { applicationId, applicationID, cancelReason = '' } = event
@@ -94,8 +132,7 @@ exports.main = async (event, context) => {
                 code: 400,
                 message: '申请ID不能为空',
                 data: null
-            }
-        }
+            }        }
 
         // ===== 获取申请详情 =====
         const application = await getApplicationInfo(appId)
@@ -103,6 +140,26 @@ exports.main = async (event, context) => {
             return {
                 code: 404,
                 message: '申请不存在',
+                data: null
+            }
+        }
+
+        // ===== 校验申请归属：只能取消自己的申请 =====
+        // 身份必须取自服务端上下文。原先用 event.userOpenID（客户端可随意伪造），
+        // 只要把它改成他人 openid 就能取消他人的已批准申请、连带释放他人占用的教室。
+        const wxContext = cloud.getWXContext()
+        const currentUserID = wxContext.OPENID
+        if (!currentUserID) {
+            return {
+                code: 401,
+                message: '未获取到微信身份，请重新登录',
+                data: null
+            }
+        }
+        if (application.proposerID !== currentUserID) {
+            return {
+                code: 403,
+                message: '无权取消他人的申请',
                 data: null
             }
         }
@@ -122,52 +179,118 @@ exports.main = async (event, context) => {
             }
         }
 
-        const now = new Date().getTime()
-        let classroomRestored = false
-
-        // ===== 如果已批准，需要恢复教室状态 =====
+        // ===== 取消时限：讲次已开始后不允许取消 =====
+        // 原实现只校验状态，取到 now 却从未与讲次时间比较，因此用户可以
+        // 「用完再取消」，规避违约记录、并把已消耗的资源释放出来再被他人预订。
         if (application.rentalStatus === 1) {
-            // 获取教室信息
-            const classroom = await getClassroomInfo(application.classroomApplied)
-            if (!classroom) {
+            const limit = checkCancelDeadline(application)
+            if (!limit.allowed) {
                 return {
-                    code: 404,
-                    message: '教室不存在，但需要恢复教室状态',
+                    code: 403,
+                    message: limit.reason,
                     data: null
                 }
             }
-
-            // 恢复教室矩阵
-            const matrixFieldName = application.rentWeek === 'this'
-                ? 'thisWeekStatusMatrix'
-                : 'nextWeekStatusMatrix'
-
-            const currentMatrix = classroom[matrixFieldName]
-            const restoredMatrix = restoreMatrixToAvailable(currentMatrix, application.rentDayOfWeek, application.rentLectures)
-
-            // 更新教室状态
-            await db.collection('Classrooms')
-                .doc(application.classroomApplied)
-                .update({
-                    data: {
-                        [matrixFieldName]: restoredMatrix,
-                        updatedAt: now
-                    }
-                })
-
-            classroomRestored = true
         }
 
-        // ===== 更新申请状态为已取消(3) =====
-        await db.collection('Applications')
-            .doc(appId)
-            .update({
+        const now = Date.now()
+
+        // ===== 事务：恢复教室矩阵 + 更新申请状态，保证原子 =====
+        //
+        // 改前的两个问题：
+        //   ① 只用 application.classroomApplied 恢复矩阵。若管理员批准的是
+        //      **替代教室**（approveApplication 会把实际教室写入 approvedClassroomId），
+        //      则替代教室的占用永远不被释放（该教室该时段死锁），而原教室被
+        //      错误置 0，可能抹掉他人的合法占用。
+        //   ② 先写矩阵再写状态，无事务；矩阵已释放但状态写入失败时，讲次变空闲
+        //      而申请仍显示已批准，可被再次批准 → 双预订。
+        // revokeReview 用的就是正确写法（approvedClassroomId || classroomApplied），
+        // 这里与之对齐。
+        const targetClassroomId = application.approvedClassroomId || application.classroomApplied
+        let classroomRestored = false
+        let waitlistPromoted = null
+        let transaction = null
+
+        try {
+            transaction = await db.startTransaction()
+
+            // 复核状态，防止并发下重复取消
+            const freshRes = await transaction.collection('Applications').doc(appId).get()
+            const fresh = freshRes.data
+            if (!fresh || ![0, 1].includes(fresh.rentalStatus)) {
+                await transaction.rollback()
+                return { code: 409, message: '申请状态已变化，请刷新后重试', data: null }
+            }
+
+            if (fresh.rentalStatus === 1) {
+                const roomRes = await transaction.collection('Classrooms').doc(targetClassroomId).get()
+                const classroom = roomRes.data
+                if (!classroom) {
+                    await transaction.rollback()
+                    return { code: 404, message: '教室不存在，无法恢复占用', data: null }
+                }
+
+                const matrixFieldName = fresh.rentWeek === 'next'
+                    ? 'nextWeekStatusMatrix'
+                    : 'thisWeekStatusMatrix'
+
+                const restoredMatrix = restoreMatrixToAvailable(
+                    classroom[matrixFieldName],
+                    fresh.rentDayOfWeek,
+                    fresh.rentLectures
+                )
+
+                await transaction.collection('Classrooms').doc(targetClassroomId).update({
+                    data: { [matrixFieldName]: restoredMatrix, updatedAt: now }
+                })
+                classroomRestored = true
+            }
+
+            await transaction.collection('Applications').doc(appId).update({
                 data: {
                     rentalStatus: 3,  // 已取消
-                    cancelReason: cancelReason.trim(),
+                    cancelReason: String(cancelReason || '').trim(),
+                    canRevoke: false,
                     updatedAt: now
                 }
             })
+
+            await transaction.commit()
+            transaction = null
+        } catch (err) {
+            if (transaction) {
+                try { await transaction.rollback() } catch (_) { /* 忽略回滚错误 */ }
+            }
+            const msg = (err && err.message) || String(err)
+            if (/conflict|TRANSACTION/i.test(msg)) {
+                return { code: 409, message: '有其他操作正在处理，请刷新后重试', data: null }
+            }
+            throw err
+        }
+
+        // ===== 候补顺位晋升（F3）=====
+        // 占用刚被释放，尝试把候补队列的下一位转回待审核。
+        // 用 callFunction 复用 promoteWaitlist 的逻辑（避免手工复制共享模块），
+        // 失败不影响「取消成功」这一已提交的结果。
+        if (classroomRestored) {
+          try {
+            const pr = await cloud.callFunction({
+              name: 'promoteWaitlist',
+              data: {
+                classroomId: targetClassroomId,
+                rentWeek: application.rentWeek,
+                rentDayOfWeek: application.rentDayOfWeek
+              }
+            })
+            const prResult = pr && pr.result
+            // promoteWaitlist 用 { code, message, data } 响应；把结构化结果并入返回值
+            if (prResult && prResult.data && prResult.data.promoted) {
+              waitlistPromoted = prResult.data.promoted
+            }
+          } catch (e) {
+            console.warn('候补晋升调用失败（不影响取消结果）:', e.message)
+          }
+        }
 
         return {
             code: 0,
@@ -175,7 +298,9 @@ exports.main = async (event, context) => {
             data: {
                 applicationID: appId,
                 status: 3,
+                classroomId: targetClassroomId,
                 classroomRestored: classroomRestored,
+                waitlistPromoted,
                 updatedAt: now
             }
         }

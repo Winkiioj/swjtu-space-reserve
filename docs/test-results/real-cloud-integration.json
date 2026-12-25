@@ -1,0 +1,118 @@
+{
+  "measuredAt": "2026-12-25T07:17:21.403Z",
+  "results": [
+    {
+      "name": "searchAvailableSeats",
+      "ms": 2633,
+      "code": 0,
+      "message": "找到 180 个可用座位",
+      "count": 180
+    },
+    {
+      "name": "occupySeat",
+      "ms": 2376,
+      "code": 0,
+      "message": "预约成功"
+    },
+    {
+      "name": "getUserReservations",
+      "ms": 2100,
+      "code": 0,
+      "message": "查询成功",
+      "count": 1
+    },
+    {
+      "name": "occupySeat",
+      "ms": 791,
+      "code": 409,
+      "message": "您在该时段已有预约（座位 1A002，第13讲）"
+    },
+    {
+      "name": "getAreaSeats",
+      "ms": 2117,
+      "code": 0,
+      "message": "区域 1A 共 6 个座位",
+      "count": 6
+    },
+    {
+      "name": "cancelReservation",
+      "ms": 2374,
+      "code": 0,
+      "message": "取消成功"
+    },
+    {
+      "name": "getAreaSeats",
+      "ms": 531,
+      "code": 0,
+      "message": "区域 1A 共 6 个座位",
+      "count": 6
+    },
+    {
+      "name": "getAdminStats",
+      "ms": 2115,
+      "code": 0,
+      "message": "success"
+    },
+    {
+      "name": "getPendingApplications",
+      "ms": 2120,
+      "code": 0,
+      "message": "success"
+    },
+    {
+      "name": "getAppTrends",
+      "ms": 2113,
+      "code": 0,
+      "message": "success"
+    },
+    {
+      "name": "getHeatmapData",
+      "ms": 2643,
+      "code": 0
+    },
+    {
+      "name": "getAllUsers",
+      "ms": 2116,
+      "code": 0,
+      "message": "success"
+    },
+    {
+      "name": "searchAvailableClassrooms",
+      "ms": 2116,
+      "code": 0,
+      "message": "找到 59 间可用教室",
+      "count": 59
+    },
+    {
+      "name": "getUserApplications",
+      "ms": 2102,
+      "code": 0,
+      "message": "查询成功",
+      "count": 2
+    },
+    {
+      "name": "submitApplication",
+      "ms": 2389,
+      "code": 0,
+      "message": "申请已提交，等待审核"
+    },
+    {
+      "name": "approveApplication",
+      "ms": 2387,
+      "code": 0,
+      "message": "success"
+    },
+    {
+      "name": "revokeReview",
+      "ms": 3948,
+      "code": 0,
+      "message": "success"
+    },
+    {
+      "name": "cancelApplication",
+      "ms": 2114,
+      "code": 0,
+      "message": "申请已取消"
+    }
+  ]
+}

@@ -22,10 +22,19 @@
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
+const { requireAdmin } = require('./auth')
 
-exports.main = async (event) => {
+exports.main = async (event = {}) => {
+  // 访问控制：教室占用热力图属于管理端数据，仅管理员可读
+  try {
+    await requireAdmin(db, event.currentUserID)
+  } catch (err) {
+    if (err && err.code && err.message) return err
+    return { code: 403, message: '无权限' }
+  }
+
   try {
     const classRes = await db.collection('Classrooms').get()
     const classrooms = classRes.data

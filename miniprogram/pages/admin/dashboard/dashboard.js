@@ -329,15 +329,20 @@ Page({
     if (reset) this.setData({ notifPage: 1, notifHasMore: true })
 
     try {
+      // 传入 notifPage：旧实现云端无 skip，触底加载会重复追加同一页
       const res = await AdminAPI.getAdminNotifications(reset ? 1 : this.data.notifPage, this.data.notifPageSize)
-      // 已处理的新申请通知不显示
-      const list = (res || []).filter(n => !(n.type === 'new_application' && n.isRead))
+      // 注意：这里会额外过滤掉「已处理的新申请通知」，所以本地条数可能少于服务端一页，
+      // hasMore 一律以服务端为准
+      const list = ((res && res.list) || []).filter(n => !(n.type === 'new_application' && n.isRead))
       const enriched = list.map(n => this._enrichNotif(n))
-      const merged = reset ? enriched : this.data.notifications.concat(enriched)
+      // 追加时按 _id 去重，避免分页边界重叠导致同一条通知出现两次
+      const existing = reset ? [] : this.data.notifications
+      const seen = new Set(existing.map(n => n._id))
+      const merged = existing.concat(enriched.filter(n => !seen.has(n._id)))
       this.setData({
         notifications: merged,
         notifPage: reset ? 2 : this.data.notifPage + 1,
-        notifHasMore: list.length >= this.data.notifPageSize,
+        notifHasMore: !!(res && res.hasMore),
         notifLoading: false,
         notifShowEmpty: merged.length === 0,
         notifEmptyText: '暂无通知消息'
@@ -397,21 +402,33 @@ Page({
     this.markAsReadById(id)
   },
 
-  markAsReadById(id) {
+  /**
+   * 标记单条通知已读
+   *
+   * 原实现是 `try { AdminAPI.markNotificationRead(id) } catch {}` ——
+   * 同步 try/catch 抓不到未 await 的 Promise 拒绝，标记失败会变成
+   * unhandled rejection 且本地状态照样被改成已读。改为 async + await + catch。
+   * 该函数内部已捕获异常，调用方无需 await（也无需担心未处理的拒绝）。
+   */
+  async markAsReadById(id) {
     if (!id) return
     const n = this.data.notifications.find(n => n._id === id)
     if (n && n.isRead) return
     try {
-      AdminAPI.markNotificationRead(id)
-      const notifs = this.data.notifications.map(n => {
-        if (n._id === id) n.isRead = true
-        return n
-      })
-      this.setData({
-        notifications: notifs,
-        unreadCount: Math.max(0, this.data.unreadCount - 1)
-      })
-    } catch (err) { console.error(err) }
+      await AdminAPI.markNotificationRead(id)
+    } catch (err) {
+      // 失败时不动本地未读状态，避免界面与服务端不一致
+      console.error('[通知] 标记已读失败:', err)
+      return
+    }
+    const notifs = this.data.notifications.map(n => {
+      if (n._id === id) n.isRead = true
+      return n
+    })
+    this.setData({
+      notifications: notifs,
+      unreadCount: Math.max(0, this.data.unreadCount - 1)
+    })
   },
 
   async markAllRead() {

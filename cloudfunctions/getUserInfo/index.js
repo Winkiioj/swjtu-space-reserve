@@ -4,17 +4,19 @@
 
 const cloud = require('wx-server-sdk')
 
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 
 exports.main = async (event, context) => {
     try {
-        const { userId } = event
+        // 身份取自服务端上下文。原实现用客户端传入的 userId 查询并可能据此
+        // 创建用户记录，等于可以读取他人资料、也能以任意 openid 造记录。
+        const userId = cloud.getWXContext().OPENID
 
         if (!userId) {
             return {
-                code: 400,
-                message: '用户ID不能为空',
+                code: 401,
+                message: '未获取到微信身份，请重新登录',
                 data: null
             }
         }

@@ -32,11 +32,36 @@
 .s1 { background: #f6ffed; color: #389e0d; }
 .s2 { background: #fff2f0; color: #cf1322; }
 .s3,.s4 { background: #f5f5f5; color: #999; }
+/* 5=爽约：需要视觉警示，与「已完成」区分开 */
+.s5 { background: #fff2f0; color: #cf1322; }
+/* 6=候补中：进行中但非占用，用蓝色系与「待审核」的橙色区分 */
+.s6 { background: #e6f4ff; color: #1677ff; }
 
 .card-reason { font-size: 26rpx; color: #555; display: block; margin-bottom: 12rpx; }
 
+/* 已签到标记（该次使用的凭证） */
+.card-checkin {
+  display: inline-block; font-size: 22rpx; color: #389e0d;
+  background: #f6ffed; padding: 6rpx 14rpx; border-radius: 8rpx;
+  margin-bottom: 12rpx;
+}
+
 .card-bottom { display: flex; justify-content: space-between; align-items: center; padding-top: 12rpx; border-top: 1rpx solid #f5f5f5; }
 .card-date { font-size: 22rpx; color: #c0c0c0; }
+
+/* 操作区：签到 / 扫码 / 取消 并排，避免长文案挤压 */
+.card-actions { display: flex; align-items: center; gap: 20rpx; }
+
+.card-checkin-btn {
+  font-size: 24rpx; color: #fff; background: #1677ff;
+  padding: 8rpx 24rpx; border-radius: 28rpx; font-weight: 500;
+}
+/* 扫码为次要操作，用描边样式与主操作区分 */
+.card-scan-btn {
+  font-size: 24rpx; color: #1677ff; background: #fff;
+  border: 1rpx solid #1677ff; padding: 8rpx 24rpx; border-radius: 28rpx;
+}
+
 .card-cancel { font-size: 24rpx; color: #ff4d4f; }
 
 /* 空状态 */

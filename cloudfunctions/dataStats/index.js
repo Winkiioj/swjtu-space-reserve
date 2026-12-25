@@ -26,9 +26,11 @@
  */
 
 const cloud = require('wx-server-sdk')
-cloud.init()
+cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
+const { todayCN } = require('./date')
+const { requireAdmin } = require('./auth')
 
 // 获取集合中的文档总数
 async function getCount(collection) {
@@ -50,8 +52,17 @@ async function getCountByCondition(collection, condition) {
   }
 }
 
-exports.main = async (event) => {
+exports.main = async (event = {}, context) => {
   const { detail = false } = event || {}
+
+  // 访问控制：本函数暴露全库统计（用户数、申请数、教室数等），
+  // 属于运维数据，仅管理员可读。
+  try {
+    await requireAdmin(db, event.currentUserID)
+  } catch (err) {
+    if (err && err.code && err.message) return err
+    return { code: 403, message: '无权限' }
+  }
 
   try {
     // ===== 并行查询所有统计 =====
@@ -111,9 +122,8 @@ exports.main = async (event) => {
     // 详细模式：附加更多信息
     let detailInfo = null
     if (detail) {
-      // 今天申请数
-      const today = new Date()
-      const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
+      // 今天申请数（北京时间）
+      const todayStr = todayCN()
       const todayApps = await getCountByCondition('Applications', { rentDate: todayStr })
 
       // 教室按楼栋分布

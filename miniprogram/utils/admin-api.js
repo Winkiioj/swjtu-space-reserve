@@ -43,6 +43,33 @@ function isMockId(id) {
   return id && id.startsWith('mock_')
 }
 
+/**
+ * 归一化通知分页返回，兼容旧版云函数的返回格式
+ *
+ * 小程序与云函数不是同时发布的，升级窗口期内云函数可能仍是旧版：
+ * 旧版 getUserNotifications 直接返回**数组**（没有 skip，也没有 total/hasMore）。
+ * 这里统一成 { list, total, page, pageSize, hasMore }，页面只面对一种结构。
+ * 说明：与 miniprogram/utils/api.js 里的同名逻辑保持一致；两个模块互不依赖，
+ * 各持一份（云函数端也有同样的重复 helper 惯例）。
+ *
+ * @param {Array|object} res - 云函数返回的 data
+ * @param {number} page - 请求的页码
+ * @param {number} pageSize - 请求的每页条数
+ */
+function normalizeNotificationPage(res, page, pageSize) {
+  if (Array.isArray(res)) {
+    return { list: res, total: null, page, pageSize, hasMore: res.length >= pageSize }
+  }
+  const data = res || {}
+  return {
+    list: data.list || [],
+    total: data.total == null ? null : data.total,
+    page: data.page || page,
+    pageSize: data.pageSize || pageSize,
+    hasMore: !!data.hasMore
+  }
+}
+
 const AdminAPI = {
   /** 登录 */
   login(userID) {
@@ -169,9 +196,20 @@ const AdminAPI = {
     return call('importClassrooms', { classrooms })
   },
 
-  /** 导入课表 */
-  importCourses(courses) {
-    return call('importCourses', { courses })
+  /**
+   * 导入课表
+   *
+   * 服务端（importCourses）现在以 Courses 集合为课表真源：
+   *   ① 按 courseKey 幂等写入 Courses
+   *   ② 对该教室从 Courses **全量重算**周矩阵（保留租借占用）
+   * 因此返回字段是课程维度的计数，而非原先的「教室数」。
+   *
+   * @param {Array} courses - 课表数组
+   * @param {boolean} [replace] - 预留：先清空这些教室的既有课表再导入
+   * @returns {Promise<{added,updated,skipped,total,coursesTotal,classrooms,classroomsRebuilt,invalidCount,invalidSamples,missingClassrooms}>}
+   */
+  importCourses(courses, replace = false) {
+    return call('importCourses', { courses, replace })
   },
 
   /** 导入座位 */
@@ -183,28 +221,21 @@ const AdminAPI = {
    * 获取最近已审核的申请（分页）
    * 真实云函数缺 approvedAt（旧版）时降级到 mock
    */
-  getReviewedApplications(page = 1, pageSize = 20) {
-    return call('getReviewedApplications', { page, pageSize })
+  getReviewedApplications(page = 1, pageSize = 20, onlyMine = false) {
+    return call('getReviewedApplications', { page, pageSize, onlyMine })
       .then(data => {
-        // 补全真实数据中的"未知"姓名
-        if (data.applications) {
-          data.applications = data.applications.map(app => {
-            if (!app.userName || app.userName === '未知') {
-              app.userName = app.proposerID || '未知用户'
-            }
-            return app
-          })
-        }
-
-        const hasApprovedAt = data.applications &&
-          data.applications.some(a => a.rentalStatus === 1 && a.approvedAt)
-        if (hasApprovedAt) return enrichReviewedList(data)
-        console.info('[AdminAPI] 旧版云函数（缺 approvedAt），降级 mock')
-        return getMockReviewed(page, pageSize)
-      })
-      .catch(err => {
-        console.warn('[AdminAPI] getReviewedApplications 失败，使用 mock:', err.message)
-        return getMockReviewed(page, pageSize)
+        // 只做字段补全，**不再降级到 mock**。
+        // 原实现发现「列表里没有带 approvedAt 的已通过记录」时会直接换成假数据，
+        // 于是一旦真实结果为空（例如换了管理员账号后 approverID 不匹配），
+        // 页面显示的就是 mock 记录 —— 表现出来正是"审核过了却查不到"。
+        const list = (data && data.applications) || []
+        const filled = list.map(app => ({
+          ...app,
+          userName: (!app.userName || app.userName === '未知')
+            ? (app.proposerID || '未知用户')
+            : app.userName
+        }))
+        return enrichReviewedList({ ...data, applications: filled })
       })
   },
 
@@ -226,14 +257,28 @@ const AdminAPI = {
     return callWithFallback('getHeatmapData', {}, () => mockGetHeatmap())
   },
 
-  /** 获取管理员通知列表 */
+  /**
+   * 获取管理员通知列表（分页）
+   *
+   * 原实现把 page 丢掉、只传 limit → 云端没有 skip，每次触底都拿回同一页，
+   * hasMore 恒为 true，列表里全是重复数据。现在把 page 一起传给云函数。
+   *
+   * @param {number} page - 页码，从 1 开始
+   * @param {number} pageSize - 每页条数（云端限制 1..50）
+   * @returns {Promise<{list: Array, total: number, page: number, pageSize: number, hasMore: boolean}>}
+   */
   getAdminNotifications(page = 1, pageSize = 10) {
-    return call('getUserNotifications', { userId: 'admin', limit: pageSize })
+    // 同时带 limit：旧版云函数只认 limit（忽略 page），升级窗口期内至少保证
+    // 每页条数一致；新版云函数优先用 pageSize，两者不冲突。
+    // 不再传 userId：收件人由云函数从微信上下文获取（管理员会拿到 'admin' 的通知），
+    // 传 userId 既可被伪造、也会让普通用户读到管理员通知。
+    return call('getUserNotifications', { page, pageSize, limit: pageSize })
+      .then(res => normalizeNotificationPage(res, page, pageSize))
   },
 
-  /** 获取管理员未读通知数 */
+  /** 获取管理员未读通知数（收件人由云函数从微信上下文获取） */
   getAdminUnreadCount() {
-    return call('getUnreadNotificationCount', { userId: 'admin' })
+    return call('getUnreadNotificationCount', {})
   },
 
   /** 标记通知已读 */
@@ -241,24 +286,68 @@ const AdminAPI = {
     return call('markNotificationRead', { notificationId })
   },
 
-  /** 全部标记已读 */
+  /** 全部标记已读（收件人由云函数从微信上下文获取） */
   markAllNotificationsRead() {
-    return call('markAllNotificationsRead', { userId: 'admin' })
+    return call('markAllNotificationsRead', {})
   },
 
-  /** 获取所有用户（分页） */
-  getAllUsers(page = 1, pageSize = 20) {
-    return callWithFallback('getAllUsers', { page, pageSize }, () => {
-      return mockGetAllUsers(page, pageSize)
-    })
+  /**
+   * 获取所有用户（分页）
+   *
+   * 云端 getAllUsers 已补齐（之前不存在，导致此处回退 mock、
+   * 页面显示 11 条硬编码假用户）。现在改为直接调用并把错误抛出去，
+   * 避免"加载失败却显示假数据"这种更难排查的情况。
+   *
+   * @param {number} page
+   * @param {number} pageSize
+   * @param {string} [keyword] - 可选，服务端模糊搜索（姓名/学号/院系/手机号）
+   * @returns {Promise<{data:Array,total:number,page:number,pageSize:number,hasMore:boolean}>}
+   */
+  getAllUsers(page = 1, pageSize = 20, keyword = '') {
+    return call('getAllUsers', { page, pageSize, keyword })
   },
 
-  /** 切换用户黑名单状态 */
-  toggleUserBlacklist(userId, isBlacklisted) {
-    return callWithFallback('updateUserInfo', { userId, isBlacklisted }, () => {
-      return mockToggleBlacklist(userId, isBlacklisted)
+  /**
+   * 切换用户黑名单状态
+   *
+   * 原先调用的是 updateUserInfo 并传 { userId, isBlacklisted }，但
+   * updateUserInfo 既不处理 isBlacklisted 也不做管理员校验 —— 结果是
+   * 云端静默不生效、前端回退 mock 后提示「成功」，功能形同虚设。
+   * 现改为调用专用云函数 setUserBlacklist（管理员权限 + 仅改该字段）。
+   *
+   * @param {string} userId - 目标用户标识（openid / userID / _id 均可）
+   * @param {boolean} isBlacklisted
+   * @param {string} [reason] - 拉黑原因
+   */
+  toggleUserBlacklist(userId, isBlacklisted, reason = '') {
+    // 同样不再回退 mock：拉黑是敏感操作，假成功比失败更危险
+    return call('setUserBlacklist', { targetUserId: userId, isBlacklisted, reason })
+  },
+  /**
+   * 调用测试/运维工具云函数
+   *
+   * 这些函数（initSeats / clearSeats / initUsers / initTestData /
+   * initTestClassrooms / clearTestData / resetDay / batchImport /
+   * batchCreateApps / cleanupClassrooms）在服务端受 guard.requireTestTool
+   * 保护：需要管理员身份 + 云函数环境变量 ALLOW_TEST_TOOLS=true。
+   *
+   * 必须走本封装（而不是直接 wx.cloud.callFunction），否则不会注入
+   * currentUserID，兼容模式下的鉴权回退会失效。
+   *
+   * @param {string} name - 云函数名
+   * @param {object} [data]
+   * @returns {Promise<object>} 云函数返回的 result
+   */
+  callTestTool(name, data = {}) {
+    data.currentUserID = app.globalData.currentUserID
+    return wx.cloud.callFunction({ name, data }).then(res => {
+      const result = res.result || {}
+      if (result.code !== 0) {
+        throw new Error(result.message || '操作失败')
+      }
+      return result
     })
-  }
+  },
 }
 
 // ==================== 字段补充（enrich） ====================

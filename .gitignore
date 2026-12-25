@@ -22,7 +22,8 @@ cloudfunctions/**/*.zip
 logs/
 
 # IDE
-.vscode/
+.vscode/*
+!.vscode/preview.yml
 .idea/
 *.swp
 *.swo
@@ -40,3 +41,16 @@ Thumbs.db
 # 项目特定
 project.private.config.json
 miniprogram_npm/
+
+# 课程提交材料（含 docx/pdf/视频，约 857 MB，不入库）
+待交材料/
+
+# 压测生成的数据集（可由 node scripts/gen-test-data.js 复现，不入库）
+testdata/
+testdata-*/
+
+# bulkSeed 的种子数据（由 scripts/build-seed-package.js 生成，不入库）
+cloudfunctions/bulkSeed/data/
+
+# 大型本地工具（22MB，不入库）—— 来自组员 seat-stability-hardening 分支
+diagrams/plantuml.jar

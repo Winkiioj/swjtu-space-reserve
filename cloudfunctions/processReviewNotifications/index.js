@@ -16,8 +16,13 @@ const db = cloud.database()
 const _ = db.command
 const { REVIEW_EXPIRY_MS } = require('./constants')
 const { getAllDocs } = require('./dbutils')
+const { requireTimerOrAdmin } = require('./guard')
 
-exports.main = async () => {
+exports.main = async (event = {}, context = {}) => {
+  // 访问控制：仅允许定时触发或管理员手动触发
+  const denied = await requireTimerOrAdmin(db, event, context)
+  if (denied) return denied
+
   try {
     const now = Date.now()
     let expiredRevoke = 0

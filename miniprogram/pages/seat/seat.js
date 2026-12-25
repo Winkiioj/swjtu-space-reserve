@@ -1,25 +1,34 @@
-const PERIOD_MAP = {
-  morning: { indices: [0, 1, 2, 3, 4], label: '上午', icon: '🌅', time: '08:00 - 12:25' },
-  afternoon: { indices: [5, 6, 7, 8, 9], label: '下午', icon: '☀️', time: '14:00 - 18:15' },
-  evening: { indices: [10, 11, 12], label: '晚上', icon: '🌙', time: '19:30 - 21:55' }
+// 讲次时刻表取自 utils/lectures.js（唯一真源，与云函数 _shared/constants.js 镜像）
+// 历史上此处第 2/4/5 节写错（08:55/10:45/11:40），既会错误过滤掉尚可预约的讲次，
+// 也会让"上午 08:00 - 12:25"这类分组时间显示错误（第5节实际 12:15 结束）。
+const { LECTURE_TIMES, LECTURE_START_MINUTES } = require('../../utils/lectures')
+
+/** 半天分组的构成（时间范围由 LECTURE_TIMES 推导，不写死） */
+const PERIOD_GROUPS = {
+  morning: { indices: [0, 1, 2, 3, 4], label: '上午', icon: '🌅' },
+  afternoon: { indices: [5, 6, 7, 8, 9], label: '下午', icon: '☀️' },
+  evening: { indices: [10, 11, 12], label: '晚上', icon: '🌙' }
 }
 
-// 讲次开始时间（当天分钟数），用于过滤已过去的讲次
-const LECTURE_START_MINUTES = [
-  8 * 60,       // 第1讲  08:00
-  8 * 60 + 55,  // 第2讲  08:55
-  9 * 60 + 50,  // 第3讲  09:50
-  10 * 60 + 45, // 第4讲  10:45
-  11 * 60 + 40, // 第5讲  11:40
-  14 * 60,      // 第6讲  14:00
-  14 * 60 + 50, // 第7讲  14:50
-  15 * 60 + 40, // 第8讲  15:40
-  16 * 60 + 40, // 第9讲  16:40
-  17 * 60 + 30, // 第10讲 17:30
-  19 * 60 + 30, // 第11讲 19:30
-  20 * 60 + 20, // 第12讲 20:20
-  21 * 60 + 10  // 第13讲 21:10
-]
+/** 取一组讲次的时间范围，如 '08:00 - 12:15' */
+function rangeOf(indices) {
+  const first = LECTURE_TIMES[indices[0]]
+  const last = LECTURE_TIMES[indices[indices.length - 1]]
+  return `${first.start} - ${last.end}`
+}
+
+const PERIOD_MAP = {}
+Object.keys(PERIOD_GROUPS).forEach(key => {
+  const g = PERIOD_GROUPS[key]
+  PERIOD_MAP[key] = { ...g, time: rangeOf(g.indices) }
+})
+
+/** 供 wxml 直接绑定，避免模板里写死时间 */
+const PERIOD_RANGES = {
+  morning: PERIOD_MAP.morning.time,
+  afternoon: PERIOD_MAP.afternoon.time,
+  evening: PERIOD_MAP.evening.time
+}
 
 const auth = require('../../utils/auth')
 const app = getApp()
@@ -33,11 +42,18 @@ Page({
     morningLectures: [],
     afternoonLectures: [],
     eveningLectures: [],
+    periodRanges: PERIOD_RANGES,
     periodStates: { morning: false, afternoon: false, evening: false },
     periodCounts: { morning: 0, afternoon: 0, evening: 0 }
   },
 
   onLoad() {
+    this.refreshDates()
+    this.buildLectureGroups()
+  },
+
+  /** 重算今天/明天日期（onLoad 与 onShow 都必须调用，见 BUG-14） */
+  refreshDates() {
     const today = new Date()
     const tomorrow = new Date(today)
     tomorrow.setDate(today.getDate() + 1)
@@ -45,7 +61,6 @@ Page({
       todayDate: this.formatDate(today),
       tomorrowDate: this.formatDate(tomorrow)
     })
-    this.buildLectureGroups()
   },
 
   onShow() {
@@ -69,6 +84,19 @@ Page({
           }
         }
       })
+    }
+
+    // BUG-14：页面常驻（tabBar）时不会重新 onLoad，跨天后必须重算日期，
+    // 否则 dayType='this' 仍指向昨天，导致"今天已开始讲次"过滤与查询都基于错误日期
+    const prevToday = this.data.todayDate
+    this.refreshDates()
+    if (prevToday && prevToday !== this.data.todayDate) {
+      this.setData({
+        selectedLectures: [],
+        periodStates: { morning: false, afternoon: false, evening: false },
+        periodCounts: { morning: 0, afternoon: 0, evening: 0 }
+      })
+      wx.showToast({ title: '日期已变更，请重新选择时段', icon: 'none' })
     }
 
     // 每次回到页面时刷新讲次列表（可能跨时间段后需要过滤）
