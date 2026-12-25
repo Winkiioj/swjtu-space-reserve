@@ -3,6 +3,8 @@
  * 基于 wx.request 封装，提供统一的请求处理、错误处理、token管理
  */
 
+const { cloudError, invalidResponse } = require('./cloud-error')
+
 class Request {
   constructor() {
     // 基础配置
@@ -78,35 +80,39 @@ class Request {
         data: { ...data }
       })
 
-      const { code, message, data: responseData } = result.result
+      const envelope = result && result.result
+      if (!envelope || typeof envelope !== 'object' || !Number.isInteger(envelope.code)) {
+        throw invalidResponse(name)
+      }
+      const { code, message, data: responseData } = envelope
 
       // 统一错误处理：只对「需要全局提示」的错误码弹 toast，
       // 其余交给调用方决定；并打上 _handled 标记避免重复弹窗。
       if (code !== 0) {
-        const needGlobalToast = [401, 402, 403].includes(code)
-        if (needGlobalToast && !silent) {
-          this.handleError(code, message)
-        }
         const err = new Error(message || '操作失败')
         err.code = code
         err.data = responseData
-        err._handled = needGlobalToast
-        return Promise.reject(err)
+        err._businessError = true
+        throw err
       }
 
-      return responseData
+      return options.returnEnvelope ? envelope : responseData
     } catch (error) {
       console.error(`云函数调用失败 [${name}]:`, error)
 
       // 已经是业务错误（带了 code）→ 直接透传，不重复弹窗
-      if (error && error.code !== undefined) {
-        return Promise.reject(error)
+      if (error && error._businessError) {
+        error._handled = !silent && [401, 402, 403].includes(error.code)
+        if (error._handled) this.handleError(error.code, error.message)
+        throw error
       }
 
+      const normalized = cloudError(error, name)
       if (!silent) {
-        this.showError(error.errMsg || '网络请求失败')
+        this.showError(normalized.message)
+        normalized._handled = true
       }
-      return Promise.reject(error)
+      throw normalized
     } finally {
       if (showLoading) {
         this.hideLoading()

@@ -1,0 +1,37 @@
+{
+  "measuredAt": "2026-12-25T07:19:40.264Z",
+  "environment": "微信开发者工具 真云环境 cloud1-d0gbgetcn91021db4",
+  "scope": "wx.cloud.callFunction 客户端端到端耗时，串行预热后采样，不等同于函数内部执行时间或容量压测",
+  "function": "searchAvailableSeats",
+  "total": 20,
+  "concurrency": 1,
+  "errors": 0,
+  "latencyMs": {
+    "min": 456,
+    "p50": 536,
+    "p95": 751,
+    "max": 1245
+  },
+  "samplesMs": [
+    456,
+    490,
+    505,
+    509,
+    510,
+    516,
+    519,
+    523,
+    535,
+    536,
+    540,
+    552,
+    565,
+    573,
+    577,
+    582,
+    689,
+    717,
+    751,
+    1245
+  ]
+}

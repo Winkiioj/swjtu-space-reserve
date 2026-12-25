@@ -2,6 +2,10 @@
   "name": "importSeats",
   "version": "1.0.0",
   "dependencies": {
-    "wx-server-sdk": "latest"
+    "wx-server-sdk": "4.0.2",
+    "sax": "1.8.1"
+  },
+  "overrides": {
+    "sax": "1.8.1"
   }
 }

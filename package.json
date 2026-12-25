@@ -1,0 +1,11 @@
+{
+  "name": "swjtu-space-reserve",
+  "private": true,
+  "version": "1.1.0",
+  "description": "微信校园空间预约系统及 Cloud Studio 课程演示入口",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node web-demo/server.js",
+    "test": "node scripts/verify.js"
+  }
+}

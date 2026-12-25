@@ -18,6 +18,7 @@
  */
 
 const cloud = require('wx-server-sdk')
+const { seatMatrixFieldOfCN } = require('./date')
 
 let S = null
 let L = null
@@ -76,9 +77,10 @@ exports.main = async (event = {}) => {
       }
     }
 
-    const field = L.matrixFieldOf(reservation.dayType)
+    // 昨天预约的“明天”在日轮转后已是今天，不能继续释放 nextDay 数组。
+    const field = seatMatrixFieldOfCN(reservation.date)
     if (!field) {
-      return { code: 400, message: `预约的 dayType 非法：${reservation.dayType}`, data: null }
+      return { code: 400, message: '预约日期不在有效范围内，请刷新后重试', data: null }
     }
 
     // ===== 1) 状态迁移 CAS =====

@@ -4,6 +4,32 @@
  */
 
 const request = require('./request')
+const { invalidResponse } = require('./cloud-error')
+
+// 座位模块同样经过统一请求层，避免把停服、部署失败和数据异常都提示为网络错误。
+const seatOptions = { showLoading: false, silent: true }
+function seatList(name, params) {
+  return request.callFunction(name, params, seatOptions).then(data => {
+    if (!Array.isArray(data)) throw invalidResponse(name)
+    return data
+  })
+}
+const seatAPI = {
+  searchAvailable: params => seatList('searchAvailableSeats', params),
+  getArea: params => seatList('getAreaSeats', params),
+  reserve: params => request.callFunction('occupySeat', params, seatOptions),
+  cancel: reservationId => request.callFunction('cancelReservation', { reservationId }, seatOptions),
+  getReservations: (params = {}) => request.callFunction('getUserReservations', params,
+    { ...seatOptions, returnEnvelope: true }).then(envelope => {
+    if (!Array.isArray(envelope.data)) throw invalidResponse('getUserReservations')
+    const list = envelope.data
+    return {
+      list,
+      // 兼容尚未更新的云函数；新版以服务端 pagination 为准。
+      hasMore: envelope.pagination ? !!envelope.pagination.hasMore : list.length >= (params.limit || 50)
+    }
+  })
+}
 
 // 教室相关API
 const classroomAPI = {
@@ -309,6 +335,7 @@ const courseAPI = {
 
 // 导出所有API模块
 module.exports = {
+  seat: seatAPI,
   classroom: classroomAPI,
   application: applicationAPI,
   user: userAPI,

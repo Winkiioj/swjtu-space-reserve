@@ -7,7 +7,7 @@ const cloud = require('wx-server-sdk')
 cloud.init()
 const db = cloud.database()
 
-exports.main = async (event, context) => {
+exports.main = async (event = {}, context) => {
     try {
         const { building } = event
 
@@ -17,7 +17,13 @@ exports.main = async (event, context) => {
             query = query.where({ buildingBelong: building })
         }
 
-        const result = await query.get()
+        // 云数据库单次默认只返回100条；“全部教室”必须显式分页。
+        const result = { data: [] }
+        for (let skip = 0; ; skip += 100) {
+            const page = await query.orderBy('_id', 'asc').skip(skip).limit(100).get()
+            result.data.push(...page.data)
+            if (page.data.length < 100) break
+        }
 
         const classrooms = result.data.map(item => ({
             _id: item._id,
