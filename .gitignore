@@ -22,7 +22,8 @@ cloudfunctions/**/*.zip
 logs/
 
 # IDE
-.vscode/
+.vscode/*
+!.vscode/preview.yml
 .idea/
 *.swp
 *.swo

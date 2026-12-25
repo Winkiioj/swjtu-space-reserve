@@ -1,0 +1,8 @@
+apps:
+  - name: 校园空间预约课程演示
+    root: .
+    run: node web-demo/server.js
+    port: 3000
+    mainPort: true
+    autoOpen: true
+    autoPreview: true

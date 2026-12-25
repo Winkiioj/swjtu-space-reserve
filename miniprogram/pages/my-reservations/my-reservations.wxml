@@ -4,7 +4,11 @@
   </view>
 
   <!-- 加载中 -->
-  <view wx:if="{{loading}}" class="loading-state">
+  <view wx:if="{{errorMessage}}" class="empty-state">
+    <text class="empty-text">{{errorMessage}}</text>
+    <button bindtap="loadReservations">重新加载</button>
+  </view>
+  <view wx:if="{{loading && reservations.length === 0}}" class="loading-state">
     <text class="loading-text">加载中...</text>
   </view>
 
@@ -16,7 +20,7 @@
           <text class="card-seat-id">{{item.seatID}}</text>
           <text class="card-area">{{item.areaBelong}}区</text>
         </view>
-        <view class="card-status status-active">已预约</view>
+        <view class="card-status status-active">{{item.computedStatus === 'ended' ? '已结束' : '已预约'}}</view>
       </view>
       <view class="card-divider"></view>
       <view class="card-detail">
@@ -29,14 +33,17 @@
           <text class="detail-value detail-lectures">{{item.lecturesLabel}}</text>
         </view>
       </view>
-      <button class="cancel-btn" bindtap="cancelReservation" data-item="{{item}}">取消预约</button>
+      <button wx:if="{{item.computedStatus !== 'ended'}}" class="cancel-btn" bindtap="cancelReservation" data-item="{{item}}">取消预约</button>
     </view>
   </view>
 
   <!-- 空状态 -->
-  <view wx:elif="{{!loading && reservations.length === 0}}" class="empty-state">
+  <view wx:elif="{{!loading && !errorMessage && reservations.length === 0}}" class="empty-state">
     <text class="empty-icon">📭</text>
     <text class="empty-text">暂无预约记录</text>
     <text class="empty-hint">去座位图预约一个座位吧</text>
+  </view>
+  <view wx:if="{{reservations.length > 0 && hasMore}}" class="loading-state">
+    <text>{{loading ? '加载中...' : '上拉加载更多'}}</text>
   </view>
 </view>

@@ -4,6 +4,10 @@
   "description": "处理审核结果通知的定时任务（审批通过2小时后发送通知）",
   "main": "index.js",
   "dependencies": {
-    "wx-server-sdk": "latest"
+    "wx-server-sdk": "4.0.2",
+    "sax": "1.8.1"
+  },
+  "overrides": {
+    "sax": "1.8.1"
   }
 }

@@ -1,0 +1,20 @@
+{
+  "measuredAt": "2026-12-25T07:07:36.585Z",
+  "environment": "Windows localhost Node.js HTTP + 内存演示数据库",
+  "node": "v24.22.3",
+  "scope": "网页演示查询；不代表 Cloud Studio 或微信云端容量",
+  "total": 200,
+  "concurrency": 10,
+  "seats": 180,
+  "errors": 0,
+  "successRate": 1,
+  "elapsedMs": 234.17,
+  "requestsPerSecond": 854.07,
+  "latencyMs": {
+    "min": 5.29,
+    "p50": 10.71,
+    "p95": 17.17,
+    "p99": 21.25,
+    "max": 21.72
+  }
+}

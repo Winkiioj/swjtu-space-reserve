@@ -4,6 +4,10 @@
   "description": "数据概况查询 — 一键查看各集合记录数、申请状态分布、用户统计等",
   "main": "index.js",
   "dependencies": {
-    "wx-server-sdk": "latest"
+    "wx-server-sdk": "4.0.2",
+    "sax": "1.8.1"
+  },
+  "overrides": {
+    "sax": "1.8.1"
   }
 }

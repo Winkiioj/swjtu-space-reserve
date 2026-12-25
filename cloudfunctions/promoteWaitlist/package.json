@@ -1,15 +1,19 @@
 {
-    "name": "promoteWaitlist",
-    "version": "1.0.0",
-    "description": "候补顺位晋升云函数",
-    "main": "index.js",
-    "scripts": {
-        "test": "node index.js"
-    },
-    "keywords": [],
-    "author": "",
-    "license": "ISC",
-    "dependencies": {
-        "wx-server-sdk": "latest"
-    }
+  "name": "promoteWaitlist",
+  "version": "1.0.0",
+  "description": "候补顺位晋升云函数",
+  "main": "index.js",
+  "scripts": {
+    "test": "node index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "wx-server-sdk": "4.0.2",
+    "sax": "1.8.1"
+  },
+  "overrides": {
+    "sax": "1.8.1"
+  }
 }

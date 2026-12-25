@@ -248,9 +248,14 @@ exports.main = async (event, context) => {
         }
 
         // ===== 查询符合条件的教室 =====
-        const classrooms = await db.collection('Classrooms')
-            .where(queryCondition)
-            .get()
+        // 先完整读取候选再排序截断，避免数据库默认100条把后续更合适的教室漏掉。
+        const classrooms = { data: [] }
+        for (let skip = 0; ; skip += 100) {
+            const page = await db.collection('Classrooms').where(queryCondition)
+                .orderBy('_id', 'asc').skip(skip).limit(100).get()
+            classrooms.data.push(...page.data)
+            if (page.data.length < 100) break
+        }
 
         if (classrooms.data.length === 0) {
             return {

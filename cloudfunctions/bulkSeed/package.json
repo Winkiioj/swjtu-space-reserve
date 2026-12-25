@@ -1,15 +1,19 @@
 {
-    "name": "bulkSeed",
-    "version": "1.0.0",
-    "description": "压测数据批量导入（分批/幂等/可续跑）",
-    "main": "index.js",
-    "scripts": {
-        "test": "node index.js"
-    },
-    "keywords": [],
-    "author": "",
-    "license": "ISC",
-    "dependencies": {
-        "wx-server-sdk": "latest"
-    }
+  "name": "bulkSeed",
+  "version": "1.0.0",
+  "description": "压测数据批量导入（分批/幂等/可续跑）",
+  "main": "index.js",
+  "scripts": {
+    "test": "node index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "wx-server-sdk": "4.0.2",
+    "sax": "1.8.1"
+  },
+  "overrides": {
+    "sax": "1.8.1"
+  }
 }

@@ -1,4 +1,5 @@
 const auth = require('../../utils/auth')
+const { seat: seatAPI } = require('../../utils/api')
 const app = getApp()
 
 /**
@@ -35,7 +36,9 @@ Page({
     favorites: [],
     isCurrentFav: false,
     // 辅助
-    queried: false
+    queried: false,
+    errorMessage: '',
+    areaErrorMessage: ''
   },
 
   onLoad(options) {
@@ -77,17 +80,12 @@ Page({
   },
 
   searchSeats() {
+    this.setData({ errorMessage: '', areaErrorMessage: '', queried: false, showMap: false, mapSeats: [] })
     wx.showLoading({ title: '查询中...' })
-    wx.cloud.callFunction({
-      name: 'searchAvailableSeats',
-      data: {
-        dayType: this.data.dayType,
-        lectures: this.data.selectedLectures
-      }
-    }).then(res => {
-      wx.hideLoading()
-      if (res.result.code === 0) {
-        const seats = res.result.data
+    return seatAPI.searchAvailable({
+      dayType: this.data.dayType,
+      lectures: this.data.selectedLectures
+    }).then(seats => {
         const floorsSet = new Set()
         const areaMap = new Map()
         seats.forEach(seat => {
@@ -119,15 +117,11 @@ Page({
         })
         this.updateCurrentFloorAreas()
         this.updateIsCurrentFav()
-      } else {
-        wx.showToast({ title: res.result.message, icon: 'none' })
-        this.setData({ seatsRaw: [], queried: true })
-      }
     }).catch(err => {
-      wx.hideLoading()
       console.error(err)
-      wx.showToast({ title: '网络错误，请重试', icon: 'none' })
-    })
+      this.setData({ seatsRaw: [], floors: [], floorAreas: {}, currentFloor: '',
+        currentArea: '', currentFloorAreas: [], queried: false, errorMessage: err.message })
+    }).finally(() => wx.hideLoading())
   },
 
   updateCurrentFloorAreas() {
@@ -155,14 +149,14 @@ Page({
 
   selectFloor(e) {
     const floor = e.currentTarget.dataset.floor
-    this.setData({ currentFloor: floor, currentArea: '', showMap: false, mapSeats: [] })
+    this.setData({ currentFloor: floor, currentArea: '', showMap: false, mapSeats: [], areaErrorMessage: '' })
     this.updateCurrentFloorAreas()
     this.updateIsCurrentFav()
   },
 
   selectArea(e) {
     const area = e.currentTarget.dataset.area
-    this.setData({ currentArea: area, showMap: false, mapSeats: [] })
+    this.setData({ currentArea: area, showMap: false, mapSeats: [], areaErrorMessage: '' })
     this.updateIsCurrentFav()
   },
 
@@ -213,27 +207,19 @@ Page({
       return
     }
     const areaBelong = currentFloor + currentArea
+    this.setData({ areaErrorMessage: '', showMap: false, mapSeats: [] })
     wx.showLoading({ title: '加载座位图...' })
-    wx.cloud.callFunction({
-      name: 'getAreaSeats',
-      data: { areaBelong, dayType, selectedLectures }
-    }).then(res => {
-      wx.hideLoading()
-      if (res.result.code === 0) {
+    return seatAPI.getArea({ areaBelong, dayType, selectedLectures }).then(seats => {
         this.setData({
-          mapSeats: res.result.data,
+          mapSeats: seats,
           mapAreaLabel: areaBelong,
           showMap: true,
           selectedSeatId: ''
         })
-      } else {
-        wx.showToast({ title: res.result.message || '加载失败', icon: 'none' })
-      }
     }).catch(err => {
-      wx.hideLoading()
       console.error(err)
-      wx.showToast({ title: '网络错误，请重试', icon: 'none' })
-    })
+      this.setData({ areaErrorMessage: err.message })
+    }).finally(() => wx.hideLoading())
   },
 
   reserveSeat(e) {
@@ -263,17 +249,12 @@ Page({
       success: (res) => {
         if (res.confirm) {
           wx.showLoading({ title: '预约中...' })
-          wx.cloud.callFunction({
-            name: 'occupySeat',
-            data: {
+          seatAPI.reserve({
               seatId: seat._id,
               dayType: this.data.dayType,
               lectures: lectures,
               date: this.data.dateStr
-            }
-          }).then(result => {
-            wx.hideLoading()
-            if (result.result.code === 0) {
+          }).then(() => {
               wx.showToast({ title: '预约成功', icon: 'success' })
               this.setData({ selectedSeatId: '' })
               if (this.data.showMap) {
@@ -281,21 +262,19 @@ Page({
               } else {
                 this.searchSeats()
               }
-            } else if (result.result.code === 409) {
+          }).catch(err => {
+            if (err.code === 409) {
               // 冲突类错误（座位被占或用户已有预约），用弹窗展示详细信息
               wx.showModal({
                 title: '预约失败',
-                content: result.result.message,
+                content: err.message,
                 showCancel: false
               })
             } else {
-              wx.showToast({ title: result.result.message, icon: 'none' })
+              wx.showModal({ title: '预约失败', content: err.message, showCancel: false })
             }
-          }).catch(err => {
-            wx.hideLoading()
             console.error(err)
-            wx.showToast({ title: '预约失败', icon: 'none' })
-          })
+          }).finally(() => wx.hideLoading())
         } else {
           // 取消弹窗 → 清除选中
           this.setData({ selectedSeatId: '' })

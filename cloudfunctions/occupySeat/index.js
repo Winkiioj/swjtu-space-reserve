@@ -17,6 +17,7 @@
  */
 
 const cloud = require('wx-server-sdk')
+const { seatMatrixFieldOfCN } = require('./date')
 
 let S = null
 let L = null
@@ -59,7 +60,6 @@ exports.main = async (event = {}) => {
   }
 
   const lectures = normalized.lectures
-  const field = L.matrixFieldOf(dayType)
 
   try {
     const userId = cloud.getWXContext().OPENID
@@ -68,6 +68,11 @@ exports.main = async (event = {}) => {
     }
 
     const now = new Date()
+    const field = seatMatrixFieldOfCN(date)
+    if (!field) return { code: 400, message: '仅支持预约今天或明天的座位，请刷新日期后重试', data: null }
+    if (field !== L.matrixFieldOf(dayType)) {
+      return { code: 400, message: '预约日期与时段不匹配，请返回重新选择', data: null }
+    }
 
     // 校验用户状态：黑名单用户与未绑定学号的用户此前都能直接预约
     // （黑名单只在 wechatLogin / submitApplication 生效，绑定只在前端拦截）

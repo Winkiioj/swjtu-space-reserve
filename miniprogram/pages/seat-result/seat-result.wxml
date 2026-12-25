@@ -10,6 +10,15 @@
     </view>
   </view>
 
+  <view wx:if="{{errorMessage}}" class="section">
+    <text>{{errorMessage}}</text>
+    <button bindtap="searchSeats">重新查询</button>
+  </view>
+  <view wx:if="{{areaErrorMessage}}" class="section">
+    <text>{{areaErrorMessage}}</text>
+    <button bindtap="loadAreaMap">重新加载座位图</button>
+  </view>
+
   <!-- 楼层 + 区域筛选 -->
   <view wx:if="{{seatsRaw.length > 0}}" class="section filter-section">
     <view class="section-header">

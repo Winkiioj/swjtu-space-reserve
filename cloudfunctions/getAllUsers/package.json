@@ -1,15 +1,19 @@
 {
-    "name": "getAllUsers",
-    "version": "1.0.0",
-    "description": "管理员查询用户列表云函数",
-    "main": "index.js",
-    "scripts": {
-        "test": "node index.js"
-    },
-    "keywords": [],
-    "author": "",
-    "license": "ISC",
-    "dependencies": {
-        "wx-server-sdk": "latest"
-    }
+  "name": "getAllUsers",
+  "version": "1.0.0",
+  "description": "管理员查询用户列表云函数",
+  "main": "index.js",
+  "scripts": {
+    "test": "node index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "wx-server-sdk": "4.0.2",
+    "sax": "1.8.1"
+  },
+  "overrides": {
+    "sax": "1.8.1"
+  }
 }
