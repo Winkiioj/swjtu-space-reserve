@@ -1,0 +1,24 @@
+{
+  "url": "https://1f73b60b86e843008f812ea15e2e1d8d--3000.ap-shanghai2.cloudstudio.club",
+  "checkedAt": "2026-12-26T05:09:57.216Z",
+  "status": 200,
+  "applicationReached": true,
+  "checks": 21,
+  "history": [
+    {
+      "checkedAt": "2026-12-26T05:04:23Z",
+      "status": 403,
+      "message": "CloudStudio Gateway 12809 工作空间已停止"
+    },
+    {
+      "checkedAt": "2026-12-26T05:06:27.612Z",
+      "status": 500,
+      "message": "connect ECONNREFUSED 127.0.0.1:3000"
+    },
+    {
+      "checkedAt": "2026-12-26T05:09:57.216Z",
+      "status": 200,
+      "message": "工作空间与3000端口服务启动后，21项外网验收通过"
+    }
+  ]
+}
