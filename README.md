@@ -95,6 +95,8 @@ Cloud Studio 已提供 `.vscode/preview.yml`，可从「运行」打开主预览
 完整本地校验：`node scripts/verify.js`，覆盖共享模块、依赖、页面及基础断言与集成测试。
 网页演示性能采样：`node scripts/perf-web-demo.js docs/test-results/web-performance.json`。
 结果只代表本机 HTTP 与内存适配器，不代表微信云端或 Cloud Studio 的性能上限。
+Cloud Studio部署验收：`node scripts/check-cloudstudio.js <实际预览地址> --exercise docs/test-results/cloudstudio-acceptance.json`。
+仅对明确声明为合成演示模式的服务执行预约与取消测试；本次外网21项检查通过。
 
 ```bash
 # 静态一致性

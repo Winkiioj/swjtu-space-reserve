@@ -1,0 +1,99 @@
+{
+  "checkedAt": "2026-12-26T05:09:57.216Z",
+  "url": "https://1f73b60b86e843008f812ea15e2e1d8d--3000.ap-shanghai2.cloudstudio.club",
+  "exercise": true,
+  "tests": [
+    {
+      "name": "预览地址运行正常且为隔离演示模式",
+      "passed": true
+    },
+    {
+      "name": "部署静态资源 app.js 与本地版本一致",
+      "passed": true,
+      "sha256": "89f0c1a7781f761302a8992110b2dc0181e73e7ee560d41d041f5712195bf908"
+    },
+    {
+      "name": "部署静态资源 styles.css 与本地版本一致",
+      "passed": true,
+      "sha256": "79d98f5e49af3daa0f251206ff1b5a796aae29820fb6e7c29bff79bcf5e7470d"
+    },
+    {
+      "name": "讲次配置为13讲",
+      "passed": true
+    },
+    {
+      "name": "学生演示账号登录和同源会话正常",
+      "passed": true
+    },
+    {
+      "name": "我的预约接口可读",
+      "passed": true,
+      "count": 0
+    },
+    {
+      "name": "可用座位筛选正常",
+      "passed": true,
+      "count": 180
+    },
+    {
+      "name": "区域座位图接口正常",
+      "passed": true,
+      "count": 6
+    },
+    {
+      "name": "预约成功并出现在我的预约",
+      "passed": true
+    },
+    {
+      "name": "同人重复预约返回409",
+      "passed": true
+    },
+    {
+      "name": "取消后座位释放且重新可用",
+      "passed": true
+    },
+    {
+      "name": "管理员登录和待审核列表正常",
+      "passed": true,
+      "count": 1
+    },
+    {
+      "name": "getAdminStats 运行正常",
+      "passed": true
+    },
+    {
+      "name": "getAppTrends 运行正常",
+      "passed": true
+    },
+    {
+      "name": "getHeatmapData 运行正常",
+      "passed": true
+    },
+    {
+      "name": "getAllUsers 运行正常",
+      "passed": true
+    },
+    {
+      "name": "学生伪造管理标识仍被拒绝",
+      "passed": true
+    },
+    {
+      "name": "学生通知接口正常",
+      "passed": true
+    },
+    {
+      "name": "教室筛选正常",
+      "passed": true,
+      "count": 20
+    },
+    {
+      "name": "教室申请提交并经管理员批准",
+      "passed": true
+    },
+    {
+      "name": "撤回审核和取消申请正常",
+      "passed": true
+    }
+  ],
+  "passed": true
+}
